@@ -11,6 +11,7 @@ class VideoRecordingPolicyTest {
         assertEquals(8_000_000, VideoRecordingPolicy.recordBitrate(720))
         assertEquals(12_000_000, VideoRecordingPolicy.recordBitrate(1080))
         assertEquals(20_000_000, VideoRecordingPolicy.recordBitrate(1440))
+        assertEquals(48_000_000, VideoRecordingPolicy.recordBitrate(2160))
     }
 
     @Test

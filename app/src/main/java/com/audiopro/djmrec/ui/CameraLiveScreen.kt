@@ -216,8 +216,17 @@ fun CameraLiveScreen(viewModel: MainViewModel) {
                     IconButton(onClick = viewModel::switchLiveCamera, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Default.Cameraswitch, "Switch camera")
                     }
-                    Button(onClick = { confirmStop = true }, colors = ButtonDefaults.buttonColors(containerColor = AccentRed)) {
-                        Icon(Icons.Default.Stop, null); Text(if (live.localOnly) "Stop video" else "End stream")
+                    val instagramStory = viewModel.instagramStoryMode.value
+                    Button(
+                        onClick = { if (instagramStory) viewModel.stopInstagramStory() else confirmStop = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentRed)
+                    ) {
+                        Icon(Icons.Default.Stop, null)
+                        Text(when {
+                            instagramStory -> "Stop & share"
+                            live.localOnly -> "Stop video"
+                            else -> "End stream"
+                        })
                     }
                     IconButton(onClick = { settings = true }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Default.Settings, "Stream controls")
@@ -280,6 +289,13 @@ fun CameraLiveScreen(viewModel: MainViewModel) {
                 Text("Manual exposure is on: brightness is already fixed.", style = MaterialTheme.typography.bodySmall)
             }
             CameraLockRow("Lock focus", locks.focus) { viewModel.setCameraLocks(locks.copy(focus = it)) }
+            CameraLockRow("Background blur", live.backgroundBlur, enabled = live.backgroundBlurSupported) {
+                viewModel.setBackgroundBlur(it)
+            }
+            if (!live.backgroundBlurSupported) {
+                Text("Background blur: this phone's camera does not offer it to other apps at this resolution.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
             CameraLockRow("Lock white balance", locks.whiteBalance) { viewModel.setCameraLocks(locks.copy(whiteBalance = it)) }
             HorizontalDivider()
             Text("Stream controls", style = MaterialTheme.typography.titleLarge)
@@ -350,6 +366,12 @@ private fun CameraLightControls(live: LiveStreamState, viewModel: MainViewModel)
                 selected = locks.whiteBalance,
                 onClick = { viewModel.setCameraLocks(locks.copy(whiteBalance = !locks.whiteBalance)) },
                 label = { Text("Lock colour") }
+            )
+            FilterChip(
+                selected = live.backgroundBlur,
+                onClick = { viewModel.setBackgroundBlur(!live.backgroundBlur) },
+                enabled = live.backgroundBlurSupported,
+                label = { Text("Blur") }
             )
         }
         if (manual != null && range != null) ManualExposureControls(manual, range, viewModel)

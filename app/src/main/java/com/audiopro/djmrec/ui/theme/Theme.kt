@@ -11,10 +11,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 private val DjmRecColorScheme = darkColorScheme(
-    primary = AccentGreen,
+    primary = AccentSilver,
     onPrimary = BackgroundDark,
+    primaryContainer = SurfaceHighDark,
+    onPrimaryContainer = TextPrimary,
     secondary = AccentAmber,
     onSecondary = BackgroundDark,
+    // Selected chips and segmented controls: neutral graphite, not Material's default purple.
+    secondaryContainer = SurfaceHighDark,
+    onSecondaryContainer = TextPrimary,
+    tertiary = AccentGreen,
+    onTertiary = BackgroundDark,
+    surfaceContainerLowest = BackgroundDark,
+    surfaceContainerLow = SurfaceDark,
+    surfaceContainer = SurfaceDark,
+    surfaceContainerHigh = SurfaceVariantDark,
+    surfaceContainerHighest = SurfaceHighDark,
+    surfaceTint = AccentSilver,
     background = BackgroundDark,
     onBackground = TextPrimary,
     surface = SurfaceDark,

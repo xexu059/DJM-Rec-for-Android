@@ -13,6 +13,7 @@ object VideoRecordingPolicy {
 
     /** Saved-file bitrate, independent of (and higher than) the adaptive stream bitrate. */
     fun recordBitrate(height: Int): Int = when {
+        height >= 2160 -> 48_000_000
         height >= 1440 -> 20_000_000
         height >= 1080 -> 12_000_000
         else -> 8_000_000

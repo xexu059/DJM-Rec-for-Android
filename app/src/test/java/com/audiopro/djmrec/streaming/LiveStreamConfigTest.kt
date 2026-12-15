@@ -145,6 +145,18 @@ class LiveStreamConfigTest {
         )
     }
 
+    @Test
+    fun fourKFallsBackThroughFullHd() {
+        val profiles = liveVideoProfiles(
+            LiveVideoMode.BACK_CAMERA, portrait = true, quality = LiveStreamQuality.P2160
+        )
+        assertEquals(
+            listOf(3840 to 2160, 1920 to 1080, 1280 to 720, 640 to 480),
+            profiles.map { it.sourceWidth to it.sourceHeight }
+        )
+        assertEquals(LiveStreamQuality.PRESETS + LiveStreamQuality.P2160, LiveStreamQuality.LOCAL_PRESETS)
+    }
+
     private fun config(
         platform: LivePlatform = LivePlatform.CUSTOM,
         serverUrl: String = "rtmp://example.com/live",

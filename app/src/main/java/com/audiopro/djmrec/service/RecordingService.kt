@@ -767,6 +767,11 @@ class RecordingService : LifecycleService() {
 
     fun startManualExposure() = liveStreamController.startManualExposure()
 
+    fun setBackgroundBlur(enabled: Boolean) = liveStreamController.setBackgroundBlur(enabled)
+
+    /** MP4 segments published by the current (or last) phone video recording. */
+    val liveSavedVideos get() = liveStreamController.savedVideos
+
     fun setManualExposure(exposure: com.audiopro.djmrec.streaming.ManualExposure?) =
         liveStreamController.setManualExposure(exposure)
 

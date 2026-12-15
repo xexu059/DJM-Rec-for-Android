@@ -51,7 +51,11 @@ data class LiveStreamQuality(
         val P720 = LiveStreamQuality("720", "720p", 1280, 720, 5_000_000)
         val P1080 = LiveStreamQuality("1080", "1080p", 1920, 1080, 8_000_000)
         val P1440 = LiveStreamQuality("1440", "1440p", 2560, 1440, 15_000_000)
+        /** 4K: phone recording only, at the 48 Mbps of [VideoRecordingPolicy.recordBitrate]. */
+        val P2160 = LiveStreamQuality("2160", "4K", 3840, 2160, 48_000_000)
         val PRESETS = listOf(P720, P1080, P1440)
+        /** Phone-only recording also offers 4K, which is too heavy to stream. */
+        val LOCAL_PRESETS = PRESETS + P2160
     }
 }
 
@@ -131,6 +135,9 @@ data class LiveStreamState(
     /** Frame rate and bitrate are reduced because the phone is overheating. */
     val overheated: Boolean = false,
     val cameraLocks: CameraLocks = CameraLocks(),
+    /** The open camera can blur the background in video (Camera2 continuous bokeh). */
+    val backgroundBlurSupported: Boolean = false,
+    val backgroundBlur: Boolean = false,
     /** Fixed shutter + ISO chosen by the user; null while the camera sets exposure itself. */
     val manualExposure: ManualExposure? = null,
     /** What the open camera allows for manual exposure; null if it has no manual sensor control. */

@@ -152,7 +152,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return when (val id = prefs.getString("live_stream_quality", null)) {
             null -> LiveStreamQuality.P720
             "custom" -> custom
-            else -> LiveStreamQuality.PRESETS.firstOrNull { it.id == id } ?: LiveStreamQuality.P720
+            else -> LiveStreamQuality.LOCAL_PRESETS.firstOrNull { it.id == id } ?: LiveStreamQuality.P720
         }
     }
 
@@ -242,6 +242,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * the stream itself.
      */
     val cameraConsoleOpen = androidx.compose.runtime.mutableStateOf(true)
+
+    /**
+     * True while an Instagram Story recording runs: one tap records vertical rear-camera video
+     * with mixer audio, and stopping it hands the saved MP4 to Instagram.
+     */
+    val instagramStoryMode = androidx.compose.runtime.mutableStateOf(false)
+    private val _savedVideos = MutableStateFlow<List<android.net.Uri>>(emptyList())
+    private val _storyVideo = MutableStateFlow<android.net.Uri?>(null)
+    /** Story video ready to hand to Instagram; the UI shares it, then calls [consumeStoryVideo]. */
+    val storyVideo: StateFlow<android.net.Uri?> = _storyVideo.asStateFlow()
+    private val _storyError = MutableStateFlow<String?>(null)
+    val storyError: StateFlow<String?> = _storyError.asStateFlow()
 
     /**
      * True while the fullscreen power-saving overlay covers the workspace. Hoisted here so
@@ -352,6 +364,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch { service.waveformBins.collect { _waveformBins.value = it } }
             viewModelScope.launch { service.health.collect { _recordingHealth.value = it } }
             viewModelScope.launch { service.liveState.collect { _liveStreamState.value = it } }
+            viewModelScope.launch { service.liveSavedVideos.collect { _savedVideos.value = it } }
             viewModelScope.launch { service.trackLevels.collect { _trackLevelsRaw.value = it } }
             viewModelScope.launch { service.masterChannelOffset.collect { _masterChannelOffset.value = it } }
             viewModelScope.launch {
@@ -836,8 +849,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Last Go Live settings, kept in memory to resume an interrupted YouTube broadcast. */
     private var lastLiveConfig: LiveStreamConfig? = null
 
-    fun startLiveStream(config: LiveStreamConfig) {
+    /** Vertical 1080x1920 rear-camera video with mixer audio, saved to the phone only. */
+    val instagramStoryConfig = LiveStreamConfig(
+        platform = LivePlatform.LOCAL,
+        serverUrl = "",
+        streamKey = "",
+        videoMode = LiveVideoMode.BACK_CAMERA,
+        portrait = true,
+        quality = LiveStreamQuality.P1080,
+        recordVideo = true,
+        alsoRecordAudio = false
+    )
+
+    /** Stops the Story recording and, once its MP4 is saved, offers it to Instagram. */
+    fun stopInstagramStory() {
+        val lastSegment = _liveStreamState.value.videoSegment.coerceAtLeast(1)
+        stopLiveStream()
+        viewModelScope.launch {
+            // An MP4 is published only after its index is written, a moment after stopping.
+            val videos = withTimeoutOrNull(10_000L) {
+                _savedVideos.first { it.size >= lastSegment }
+            } ?: _savedVideos.value
+            instagramStoryMode.value = false
+            val video = videos.lastOrNull()
+            if (video != null) _storyVideo.value = video
+            else _storyError.value = "The Story video could not be saved. Check storage and try again."
+        }
+    }
+
+    fun consumeStoryVideo() {
+        _storyVideo.value = null
+    }
+
+    fun consumeStoryError() {
+        _storyError.value = null
+    }
+
+    fun startLiveStream(config: LiveStreamConfig, instagramStory: Boolean = false) {
         lastLiveConfig = config
+        instagramStoryMode.value = instagramStory
+        // Never hand an older recording to Instagram if this one fails to save.
+        if (instagramStory) _savedVideos.value = emptyList()
         if (config.videoMode != LiveVideoMode.ARTWORK) cameraConsoleOpen.value = true
         val context = getApplication<Application>()
         _liveStreamState.value = LiveStreamState(
@@ -928,6 +980,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Manual exposure: fixed shutter + ISO so club lights cannot make the picture pump. */
     fun startManualExposure() {
         boundService?.startManualExposure()
+    }
+
+    /** Background blur (portrait-style video) where the phone's camera offers it. */
+    fun setBackgroundBlur(enabled: Boolean) {
+        boundService?.setBackgroundBlur(enabled)
     }
 
     /** Null returns the camera to automatic exposure. */

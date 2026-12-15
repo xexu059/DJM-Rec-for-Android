@@ -144,6 +144,7 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
     }
     var localError by remember { mutableStateOf<String?>(null) }
     var pendingCameraConfig by remember { mutableStateOf<LiveStreamConfig?>(null) }
+    var pendingInstagramStory by remember { mutableStateOf(false) }
     var youtubeTitle by rememberSaveable {
         mutableStateOf("DJ Set ${SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())}")
     }
@@ -238,9 +239,11 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         val config = pendingCameraConfig
+        val instagramStory = pendingInstagramStory
         pendingCameraConfig = null
+        pendingInstagramStory = false
         if (granted && config != null) {
-            viewModel.startLiveStream(config)
+            viewModel.startLiveStream(config, instagramStory)
         } else if (!granted) {
             localError = "Camera permission was denied. Choose Custom artwork or allow Camera."
         }
@@ -299,6 +302,25 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
         }
     }
 
+    // A finished Instagram Story recording goes straight to Instagram's share screen.
+    val storyVideo by viewModel.storyVideo.collectAsState()
+    LaunchedEffect(storyVideo) {
+        val video = storyVideo ?: return@LaunchedEffect
+        viewModel.consumeStoryVideo()
+        shareVideoToInstagram(context, video)
+    }
+
+    fun startInstagramStory() {
+        viewModel.consumeStoryError()
+        val config = viewModel.instagramStoryConfig
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) !=
+            PackageManager.PERMISSION_GRANTED) {
+            pendingCameraConfig = config
+            pendingInstagramStory = true
+            cameraPermission.launch(Manifest.permission.CAMERA)
+        } else viewModel.startLiveStream(config, instagramStory = true)
+    }
+
     if (liveState.isActive && liveState.usesCamera && viewModel.cameraConsoleOpen.value) {
         CameraLiveScreen(viewModel)
         return
@@ -323,8 +345,11 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
     val device by viewModel.deviceState.collectAsState()
 
     fun goLive() {
+        // 4K is for phone recording only; a stream falls back to 1440p.
+        val quality = if (!localOnly && streamQuality == LiveStreamQuality.P2160) LiveStreamQuality.P1440
+            else streamQuality
         val config = LiveStreamConfig(platform, serverUrl, streamKey, videoMode, streamPortrait, artworkUri,
-            quality = streamQuality, recordVideo = videoWillSave, alsoRecordAudio = alsoRecordAudio)
+            quality = quality, recordVideo = videoWillSave, alsoRecordAudio = alsoRecordAudio)
         localError = if (config.streams) runCatching { config.endpoint() }.exceptionOrNull()?.message else null
         if (localError != null) { step = 0; return }
         if (!pictureReady) { step = 1; return }
@@ -397,6 +422,7 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
                         }
                     }
                 }
+                InstagramStoryCard(viewModel, onStart = { startInstagramStory() })
                 Text("Share your set", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text("Choose a destination and picture, then go live. Your USB mixer arms automatically.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -515,7 +541,7 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
                         Text("Matches how you hold your phone when you go live. The stream keeps this shape; on-screen controls rotate with your phone.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(if (localOnly) "Video quality" else "Stream quality", style = MaterialTheme.typography.titleMedium)
-                        LiveStreamQuality.PRESETS.forEach { option ->
+                        (if (localOnly) LiveStreamQuality.LOCAL_PRESETS else LiveStreamQuality.PRESETS).forEach { option ->
                             LiveChoiceButton(
                                 label = option.detail,
                                 selected = streamQuality == option,
@@ -555,6 +581,11 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
                                 valueRange = 5f..30f,
                                 steps = 24
                             )
+                        }
+                        if (localOnly && streamQuality == LiveStreamQuality.P2160) {
+                            Text("4K records at 48 Mbps for the best picture. It fills storage fast and warms the phone; " +
+                                "if your phone cannot record 4K here, it records Full HD instead.",
+                                style = MaterialTheme.typography.bodySmall, color = AccentAmber)
                         }
                         Text("Higher resolutions and bitrates need a strong upstream connection. If viewers see stuttering or the stream drops, choose 720p or lower the bitrate.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -935,5 +966,46 @@ private fun LiveStatusCard(liveState: LiveStreamState, captureReady: Boolean) {
                 )
             }
         }
+    }
+}
+
+
+/**
+ * One-tap Instagram Story: records vertical (1080x1920) rear-camera video with the mixer's
+ * audio; stopping it opens Instagram with the video.
+ */
+@Composable
+private fun InstagramStoryCard(viewModel: MainViewModel, onStart: () -> Unit) {
+    val storyError by viewModel.storyError.collectAsState()
+    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Instagram Story", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text("One tap records vertical video with the rear camera and your mixer's audio. " +
+                "Press Stop & share and Instagram opens with the video: choose Story.",
+                style = MaterialTheme.typography.bodyMedium)
+            Button(onClick = onStart, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                Icon(Icons.Default.Videocam, null)
+                Text("  Record Instagram Story")
+            }
+            storyError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AccentAmber) }
+        }
+    }
+}
+
+/**
+ * Hands a saved video to Instagram, which then asks where to post it (Story, Reels, Feed,
+ * Messages). Without Instagram installed, Android's share sheet opens instead.
+ */
+internal fun shareVideoToInstagram(context: android.content.Context, video: Uri) {
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "video/mp4"
+        putExtra(Intent.EXTRA_STREAM, video)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    val openedInstagram = runCatching {
+        context.startActivity(Intent(send).setPackage("com.instagram.android"))
+    }.isSuccess
+    if (!openedInstagram) {
+        runCatching { context.startActivity(Intent.createChooser(send, "Share video")) }
     }
 }

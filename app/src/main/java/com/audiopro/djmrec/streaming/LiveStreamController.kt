@@ -7,6 +7,7 @@ import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.media.MediaCodec
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
@@ -62,6 +63,10 @@ class LiveStreamController(context: Context) : ConnectChecker {
     private val _state = MutableStateFlow(LiveStreamState())
     val state: StateFlow<LiveStreamState> = _state.asStateFlow()
 
+    private val _savedVideos = MutableStateFlow<List<android.net.Uri>>(emptyList())
+    /** MP4 segments published by the current (or last) video recording, oldest first. */
+    val savedVideos: StateFlow<List<android.net.Uri>> = _savedVideos.asStateFlow()
+
     @Volatile
     private var stream: RtmpStream? = null
     private var config: LiveStreamConfig? = null
@@ -98,6 +103,9 @@ class LiveStreamController(context: Context) : ConnectChecker {
      * change is silently dropped (the lock switches never turned on).
      */
     private val cameraControlThread = HandlerThread("DjmCameraControl").apply { start() }
+    /** Camera output size of the prepared stream (sensor orientation, e.g. 3840x2160). */
+    @Volatile
+    private var cameraOutputSize: android.util.Size? = null
     private val cameraControl = Handler(cameraControlThread.looper)
 
     private val recordListener = object : RecordController.Listener {
@@ -292,6 +300,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
     /** Starts MP4 segments on the prepared [candidate]. Executor thread only. */
     private fun startVideoRecording(candidate: RtmpStream): Boolean {
         val sessionId = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        _savedVideos.value = emptyList()
         val segments = SegmentedMp4RecordController(
             VideoRecordingPolicy.SEGMENT_DURATION_US,
             videoSegmentSink(sessionId)
@@ -324,6 +333,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
             val output = videoSegments.remove(index) ?: return
             val published = playable && VideoOutputManager.finalize(appContext, output, durationMillis)
             if (!playable) VideoOutputManager.abandon(appContext, output)
+            if (published) _savedVideos.update { it + output.uri }
             Log.i(TAG, "Video segment $index ${if (published) "saved (${durationMillis / 1000} s)" else "discarded"}")
         }
     }
@@ -491,6 +501,58 @@ class LiveStreamController(context: Context) : ConnectChecker {
         }.onFailure { Log.e(TAG, "Restoring autofocus failed", it) }
     }
 
+    /**
+     * Background blur through Camera2's continuous bokeh scene mode (Android 11+). Only phones
+     * whose camera offers this mode to other apps, at the recording size, support it.
+     */
+    fun setBackgroundBlur(enabled: Boolean) {
+        executor.execute {
+            val camera = stream?.videoSource as? Camera2Source ?: return@execute
+            onCameraControl {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return@onCameraControl
+                val bokehZoom = bokehZoomRange(camera)
+                if (enabled && bokehZoom == null) return@onCameraControl
+                val applied = runCatching {
+                    camera.setCustomRequest { builder ->
+                        if (enabled && bokehZoom != null) {
+                            builder.set(CaptureRequest.CONTROL_EXTENDED_SCENE_MODE,
+                                CameraMetadata.CONTROL_EXTENDED_SCENE_MODE_BOKEH_CONTINUOUS)
+                            // The mode only works inside its own zoom range (some phones blur
+                            // with the telephoto lens only).
+                            if (1f !in bokehZoom) builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, bokehZoom.start)
+                        } else {
+                            builder.set(CaptureRequest.CONTROL_EXTENDED_SCENE_MODE,
+                                CameraMetadata.CONTROL_EXTENDED_SCENE_MODE_DISABLED)
+                            builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, 1f)
+                        }
+                    }
+                }.getOrDefault(false)
+                if (applied) _state.update { it.copy(backgroundBlur = enabled) }
+                else Log.w(TAG, "Camera did not accept background blur")
+            }
+        }
+    }
+
+    /**
+     * Zoom range of the open camera's continuous-bokeh mode, or null when the camera does not
+     * offer it at the recording size.
+     */
+    private fun bokehZoomRange(camera: Camera2Source): ClosedFloatingPointRange<Float>? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return runCatching {
+            val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val characteristics = manager.getCameraCharacteristics(camera.getCurrentCameraId())
+            val size = cameraOutputSize ?: return@runCatching null
+            characteristics.get(CameraCharacteristics.CONTROL_AVAILABLE_EXTENDED_SCENE_MODE_CAPABILITIES)
+                ?.firstOrNull { capability ->
+                    val max = capability.maxStreamingSize
+                    capability.mode == CameraMetadata.CONTROL_EXTENDED_SCENE_MODE_BOKEH_CONTINUOUS &&
+                        max.width >= size.width && max.height >= size.height
+                }
+                ?.zoomRatioRange?.let { it.lower..it.upper }
+        }.onFailure { Log.e(TAG, "Reading background blur support failed", it) }.getOrNull()
+    }
+
     private fun onCameraControl(block: () -> Unit) {
         cameraControl.post { runCatching(block).onFailure { Log.e(TAG, "Camera control failed", it) } }
     }
@@ -565,6 +627,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
             videoSegments.remove(index)?.let { VideoOutputManager.abandon(appContext, it) }
         }
         config = null
+        cameraOutputSize = null
         lastFocusDistance = null
         lastIso = null
         lastExposureTimeNs = null
@@ -576,7 +639,9 @@ class LiveStreamController(context: Context) : ConnectChecker {
                 overheated = false,
                 cameraLocks = CameraLocks(),
                 manualExposure = null,
-                manualExposureRange = null
+                manualExposureRange = null,
+                backgroundBlur = false,
+                backgroundBlurSupported = false
             )
         }
     }
@@ -628,7 +693,8 @@ class LiveStreamController(context: Context) : ConnectChecker {
                 lastExposureTimeNs = null
                 _state.update {
                     it.copy(cameraLocks = CameraLocks(), manualExposure = null,
-                        manualExposureRange = readManualExposureRange(camera))
+                        manualExposureRange = readManualExposureRange(camera),
+                        backgroundBlur = false, backgroundBlurSupported = bokehZoomRange(camera) != null)
                 }
             }
         }
@@ -811,7 +877,10 @@ class LiveStreamController(context: Context) : ConnectChecker {
 
                 override fun onCameraOpened() {
                     val range = readManualExposureRange(this@apply)
-                    _state.update { it.copy(cameraOpened = true, manualExposureRange = range) }
+                    val blur = bokehZoomRange(this@apply) != null
+                    _state.update {
+                        it.copy(cameraOpened = true, manualExposureRange = range, backgroundBlurSupported = blur)
+                    }
                 }
 
                 override fun onCameraDisconnected() {
@@ -855,6 +924,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
                 )
             }.getOrDefault(false)
             if (prepared) {
+                cameraOutputSize = android.util.Size(profile.sourceWidth, profile.sourceHeight)
                 Log.i(
                     TAG,
                     "H.264 output ${profile.encodedWidth}x${profile.encodedHeight} at ${videoFps(config)}fps / " +
@@ -887,6 +957,8 @@ internal fun liveVideoProfiles(
     // The requested quality leads; classic sizes remain as encoder-capability fallbacks.
     val sizes = buildList {
         add(quality.width to quality.height)
+        // A phone that cannot open the camera or encoder at 4K/1440p still records Full HD.
+        if (quality.height > 1080) add(1920 to 1080)
         add(1280 to 720)
         if (videoMode != LiveVideoMode.ARTWORK) add(640 to 480)
     }.distinct()

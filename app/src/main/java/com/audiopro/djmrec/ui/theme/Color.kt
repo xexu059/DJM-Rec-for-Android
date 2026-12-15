@@ -7,17 +7,22 @@ import androidx.compose.ui.graphics.Color
 // UX-UI-AUDIT.md). Consume the SEMANTIC roles below or MaterialTheme.colorScheme,
 // not these raw values, so meaning never drifts between screens.
 
-val BackgroundDark = Color(0xFF101416)
-val SurfaceDark = Color(0xFF1B2125)
-val SurfaceVariantDark = Color(0xFF293238)
-val TextPrimary = Color(0xFFF5F6FA)
-val TextSecondary = Color(0xFF9AA1B2)
+// Sober hardware look: graphite panels, silver controls, LED-style status colours only.
+val BackgroundDark = Color(0xFF0B0C0E)
+val SurfaceDark = Color(0xFF16181B)
+val SurfaceVariantDark = Color(0xFF23262A)
+val SurfaceHighDark = Color(0xFF2E3237)
+val TextPrimary = Color(0xFFECEDEF)
+val TextSecondary = Color(0xFF8E939A)
 
-// Mint = armed / ready / connected. Amber = warning / attention.
+/** Silver, like the controls and silk-screen of a mixer: buttons, switches, sliders. */
+val AccentSilver = Color(0xFFD4D7DB)
+
+// Green = armed / ready / connected. Amber = warning / attention.
 // Red = on air & recording (and destructive). Keep the three roles separate.
-val AccentGreen = Color(0xFF00E5A0)
-val AccentAmber = Color(0xFFFFC93C)
-val AccentRed = Color(0xFFFF4D4D)
+val AccentGreen = Color(0xFF3CC48A)
+val AccentAmber = Color(0xFFF0A030)
+val AccentRed = Color(0xFFE8343B)
 
 /** On-air / recording status color. */
 val StatusLive = AccentRed
