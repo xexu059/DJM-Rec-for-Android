@@ -89,13 +89,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (service.state.value is RecordingState.Monitoring || service.state.value is RecordingState.Error) {
                 sendCommand(RecordingService.ACTION_STOP)
                 if (withTimeoutOrNull(5_000L) { service.state.first { it is RecordingState.Idle } } == null) {
-                    _recordingState.value = RecordingState.Error("Input change timed out. Reconnect your device.")
+                    _recordingState.value = RecordingState.Error("El cambio de entrada tardó demasiado. Vuelve a conectar el equipo.")
                     return@launch
                 }
             }
             _recordingState.value = RecordingState.Idle
             if (!usbAudioManager.selectDevice(deviceName))
-                _recordingState.value = RecordingState.Error("Input unavailable. Refresh the device list.")
+                _recordingState.value = RecordingState.Error("Entrada no disponible. Actualiza la lista de dispositivos.")
         }
     }
 
@@ -150,13 +150,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             preset = false
         )
         return when (val id = prefs.getString("live_stream_quality", null)) {
-            null -> LiveStreamQuality.P720
+            // Personal build for a Galaxy S26 Ultra: 4K by default (streams fall back to 1440p).
+            null -> LiveStreamQuality.P2160
             "custom" -> custom
             else -> LiveStreamQuality.LOCAL_PRESETS.firstOrNull { it.id == id } ?: LiveStreamQuality.P720
         }
     }
 
     val streamQuality = MutableStateFlow(persistedStreamQuality())
+
+    /** Frame rate for phone video (30 or 60); 60 falls back to 30 where the camera cannot. */
+    val phoneVideoFps = MutableStateFlow(prefs.getInt("phone_video_fps", 30))
+
+    fun setPhoneVideoFps(fps: Int) {
+        val value = if (fps >= 60) 60 else 30
+        prefs.edit().putInt("phone_video_fps", value).apply()
+        phoneVideoFps.value = value
+    }
 
     private val _onboardingComplete = MutableStateFlow(prefs.getBoolean(KEY_ONBOARDING_COMPLETE, false))
     val onboardingComplete: StateFlow<Boolean> = _onboardingComplete.asStateFlow()
@@ -508,7 +518,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // the whole point of exposing the picker: audition pairs against live audio, the same
         // way the Windows Setting Utility lets you flip MIX/REC OUT between USB pairs and watch
         // levels move. Never auto-restart out of Recording/Paused -- that would kill a take.
-        restartMonitoring("Could not change the USB pair. Stop capture and reconnect the mixer.")
+        restartMonitoring("No se pudo cambiar el par USB. Para la captura y vuelve a conectar la mesa.")
     }
 
     private fun restartMonitoring(failureMessage: String) {
@@ -541,7 +551,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         prefs.edit().putBoolean(KEY_ADVANCED_MODE, enabled).apply()
         _advancedMode.value = enabled
         multitrackTimeline.clear()
-        restartMonitoring("Could not switch advanced mode. Stop capture and reconnect the mixer.")
+        restartMonitoring("No se pudo cambiar el modo avanzado. Para la captura y vuelve a conectar la mesa.")
     }
 
     private fun trackSettingsKey(device: UsbAudioDeviceInfo) = "mt_${device.vendorId}_${device.productId}"
@@ -627,9 +637,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val readBack = withContext(Dispatchers.IO) { service.readTrackSource(output) }
         val error = when (result) {
             0 -> null
-            -2 -> "This mixer cannot report this route, so it stays as set on the mixer."
-            -4 -> "The mixer did not confirm this source, so its own setting was kept."
-            else -> "Could not change this source. Check the USB connection."
+            -2 -> "Esta mesa no informa de esta ruta, así que se queda como esté en la mesa."
+            -4 -> "La mesa no confirmó esta fuente, así que se mantiene su ajuste."
+            else -> "No se pudo cambiar esta fuente. Revisa la conexión USB."
         }
         _multitrackSettings.value = _multitrackSettings.value.let { settings ->
             settings.copy(
@@ -713,7 +723,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 null
             }
             if (handle == null && ((device.requiresIsoCapture && !androidCapture) || device.audioManagerDeviceId < 0)) {
-                _recordingState.value = RecordingState.Error("Cannot open this USB input. Reconnect the mixer and rescan; check USB permission.")
+                _recordingState.value = RecordingState.Error("No se puede abrir esta entrada USB. Vuelve a conectar la mesa, busca de nuevo y revisa el permiso USB.")
                 return
             }
             if (handle != null) {
@@ -767,7 +777,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 null
             }
             if (handle == null && ((device.requiresIsoCapture && !androidCapture) || device.audioManagerDeviceId < 0)) {
-                _recordingState.value = RecordingState.Error("Cannot open this USB input. Reconnect the mixer and rescan; check USB permission.")
+                _recordingState.value = RecordingState.Error("No se puede abrir esta entrada USB. Vuelve a conectar la mesa, busca de nuevo y revisa el permiso USB.")
                 return
             }
             if (handle != null) {
@@ -817,7 +827,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val usbDevice = usbInputs.firstOrNull()
         if (usbDevice == null) {
             Log.w(TAG, "DJM REC port: no USB audio input in AudioManager")
-            _recordingState.value = RecordingState.Error("No USB audio input found on the top DJM-REC port")
+            _recordingState.value = RecordingState.Error("No se encontró entrada de audio USB en el puerto DJM-REC superior")
             return false
         }
         val sampleRate = usbDevice.sampleRates.firstOrNull { it == 48000 }
@@ -849,7 +859,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Last Go Live settings, kept in memory to resume an interrupted YouTube broadcast. */
     private var lastLiveConfig: LiveStreamConfig? = null
 
-    /** Vertical 1080x1920 rear-camera video with mixer audio, saved to the phone only. */
+    /** Vertical 1080x1920, 60 fps rear-camera video with mixer audio, saved to the phone only. */
     val instagramStoryConfig = LiveStreamConfig(
         platform = LivePlatform.LOCAL,
         serverUrl = "",
@@ -858,7 +868,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         portrait = true,
         quality = LiveStreamQuality.P1080,
         recordVideo = true,
-        alsoRecordAudio = false
+        alsoRecordAudio = false,
+        fps = 60
     )
 
     /** Stops the Story recording and, once its MP4 is saved, offers it to Instagram. */
@@ -873,7 +884,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             instagramStoryMode.value = false
             val video = videos.lastOrNull()
             if (video != null) _storyVideo.value = video
-            else _storyError.value = "The Story video could not be saved. Check storage and try again."
+            else _storyError.value = "No se pudo guardar el vídeo de la historia. Revisa el almacenamiento e inténtalo de nuevo."
         }
     }
 
@@ -894,7 +905,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val context = getApplication<Application>()
         _liveStreamState.value = LiveStreamState(
             status = LiveStreamStatus.PREPARING,
-            message = "Arming USB mixer",
+            message = "Preparando la mesa USB",
             platform = config.platform,
             videoMode = config.videoMode
         )
@@ -903,7 +914,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (deviceState.value == null) {
                     _liveStreamState.value = LiveStreamState(
                         status = LiveStreamStatus.ERROR,
-                        message = "Connect a USB mixer before going live",
+                        message = "Conecta una mesa USB antes de empezar",
                         platform = config.platform,
                         videoMode = config.videoMode
                     )
@@ -919,7 +930,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _liveStreamState.value = LiveStreamState(
                         status = LiveStreamStatus.ERROR,
                         message = (readyState as? RecordingState.Error)?.message
-                            ?: "USB mixer did not become ready. Reconnect and try again.",
+                            ?: "La mesa USB no se preparó. Vuelve a conectarla e inténtalo de nuevo.",
                         platform = config.platform,
                         videoMode = config.videoMode
                     )
@@ -929,12 +940,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             _liveStreamState.value = LiveStreamState(
                 status = LiveStreamStatus.PREPARING,
-                message = "Starting ${config.platform.label} encoders",
+                message = "Iniciando codificadores de ${config.platform.label}",
                 platform = config.platform,
                 videoMode = config.videoMode
             )
             // The stream is lossy and platforms may mute DJ sets: keep a lossless local copy.
-            if (config.alsoRecordAudio && _recordingState.value is RecordingState.Monitoring) startRecording()
+            // With a preview first, the audio set starts together with the video instead.
+            if (config.alsoRecordAudio && !config.previewFirst &&
+                _recordingState.value is RecordingState.Monitoring) startRecording()
             context.startService(
                 Intent(context, RecordingService::class.java)
                     .setAction(RecordingService.ACTION_START_LIVE)
@@ -973,6 +986,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         boundService?.stopLiveVideoRecording()
     }
 
+    /** Phone video with preview: Record starts the video, and the audio set if chosen. */
+    fun startPreviewVideo() {
+        if (lastLiveConfig?.alsoRecordAudio == true && _recordingState.value is RecordingState.Monitoring) {
+            startRecording()
+        }
+        boundService?.startLiveVideoRecording()
+    }
+
+    /** Phone video with preview: stops this clip (and its audio set) and keeps the camera open. */
+    fun stopPreviewVideo() {
+        boundService?.stopLiveVideoRecording()
+        val audio = _recordingState.value
+        if (lastLiveConfig?.alsoRecordAudio == true &&
+            (audio is RecordingState.Recording || audio is RecordingState.Paused)) {
+            stopRecording()
+        }
+    }
+
     fun setCameraLocks(locks: com.audiopro.djmrec.streaming.CameraLocks) {
         boundService?.setCameraLocks(locks)
     }
@@ -985,6 +1016,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Background blur (portrait-style video) where the phone's camera offers it. */
     fun setBackgroundBlur(enabled: Boolean) {
         boundService?.setBackgroundBlur(enabled)
+    }
+
+    fun setStabilization(enabled: Boolean) {
+        boundService?.setStabilization(enabled)
     }
 
     /** Null returns the camera to automatic exposure. */
@@ -1064,7 +1099,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             Log.w(TAG, "startForegroundService refused by the OS: ${e.message}")
             if (hadIsoHandle) usbAudioManager.releaseIsoCaptureConnection()
             _recordingState.value = RecordingState.Error(
-                "Android blocked starting the recording service -- try pressing record again"
+                "Android bloqueó el servicio de grabación: pulsa grabar otra vez"
             )
             false
         }

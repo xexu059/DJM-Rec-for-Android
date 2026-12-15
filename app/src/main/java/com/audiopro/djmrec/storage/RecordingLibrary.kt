@@ -64,25 +64,25 @@ object RecordingLibrary {
 
     fun rename(context: Context, recording: LibraryRecording, input: String) {
         val name = RecordingNamePolicy.displayName(input, recording.extension)
-        require(list(context).none { it.uri != recording.uri && it.displayName.equals(name, true) }) { "A set with that name already exists" }
+        require(list(context).none { it.uri != recording.uri && it.displayName.equals(name, true) }) { "Ya existe un set con ese nombre" }
         recording.legacyFile?.let { source ->
             val target = File(source.parentFile, name)
             if (source.name == name) return
-            check(!target.exists() && source.renameTo(target)) { "Could not rename this set" }
+            check(!target.exists() && source.renameTo(target)) { "No se pudo renombrar este set" }
             return
         }
         check(context.contentResolver.update(recording.uri, ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, name)
-        }, "${MediaStore.Audio.Media.IS_PENDING}=0", null) == 1) { "Could not rename this set" }
+        }, "${MediaStore.Audio.Media.IS_PENDING}=0", null) == 1) { "No se pudo renombrar este set" }
     }
 
     fun delete(context: Context, recording: LibraryRecording) {
         recording.legacyFile?.let { file ->
-            check(file.delete()) { "Could not delete this recording. Close other apps using it and try again." }
+            check(file.delete()) { "No se pudo borrar esta grabación. Cierra otras apps que la usen e inténtalo de nuevo." }
             return
         }
         check(context.contentResolver.delete(recording.uri, "${MediaStore.Audio.Media.IS_PENDING}=0", null) == 1) {
-            "Could not delete this recording. Close other apps using it and try again."
+            "No se pudo borrar esta grabación. Cierra otras apps que la usen e inténtalo de nuevo."
         }
     }
 
@@ -93,7 +93,7 @@ object RecordingLibrary {
      */
     fun trash(context: Context, recording: LibraryRecording): Boolean {
         recording.legacyFile?.let { file ->
-            check(file.delete()) { "Could not delete this recording. Close other apps using it and try again." }
+            check(file.delete()) { "No se pudo borrar esta grabación. Cierra otras apps que la usen e inténtalo de nuevo." }
             return false
         }
         val trashed = runCatching {
@@ -118,11 +118,11 @@ object RecordingLibrary {
     }
 
     fun export(context: Context, recording: LibraryRecording, destination: Uri) {
-        check(destination != recording.uri) { "Choose a different destination" }
+        check(destination != recording.uri) { "Elige otro destino" }
         context.contentResolver.openInputStream(recording.uri).use { source ->
-            checkNotNull(source) { "Could not open the recording" }
+            checkNotNull(source) { "No se pudo abrir la grabación" }
             context.contentResolver.openOutputStream(destination, "wt").use { target ->
-                checkNotNull(target) { "Could not open the destination" }
+                checkNotNull(target) { "No se pudo abrir el destino" }
                 source.copyTo(target)
             }
         }

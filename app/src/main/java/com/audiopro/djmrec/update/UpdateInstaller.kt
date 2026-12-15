@@ -30,7 +30,7 @@ object UpdateInstaller {
             .trim().substringBefore(' ').lowercase()
         if (!expectedHash.matches(Regex("[0-9a-f]{64}")) || sha256(apk) != expectedHash) {
             apk.delete()
-            throw IOException("Downloaded APK failed checksum verification")
+            throw IOException("El APK descargado no pasó la verificación")
         }
         verifyPackage(context.packageManager, apk, update.version)
         apk
@@ -94,7 +94,7 @@ object UpdateInstaller {
             setRequestProperty("User-Agent", "DJMRec-Android")
             if (responseCode !in 200..299) {
                 disconnect()
-                throw IOException("Update download failed (HTTP $responseCode)")
+                throw IOException("Falló la descarga (HTTP $responseCode)")
             }
         }
 
@@ -120,7 +120,7 @@ object UpdateInstaller {
             )
         } else {
             packageManager.getPackageArchiveInfo(apk.absolutePath, 0)
-        } ?: throw IOException("Downloaded file is not a valid APK")
+        } ?: throw IOException("El archivo descargado no es un APK válido")
         if (info.packageName != "com.audiopro.djmrec" || info.versionName != expectedVersion) {
             apk.delete()
             throw IOException("Downloaded APK does not match DJM REC $expectedVersion")

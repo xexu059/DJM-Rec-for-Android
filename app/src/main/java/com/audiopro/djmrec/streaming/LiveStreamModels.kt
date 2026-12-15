@@ -11,24 +11,24 @@ enum class LivePlatform(
     YOUTUBE(
         "YouTube",
         "rtmps://a.rtmps.youtube.com/live2",
-        "Connect Google to create a private, unlisted, or public broadcast automatically.",
+        "Conecta Google para crear automáticamente una emisión privada, oculta o pública.",
         "https://studio.youtube.com/"
     ),
     MIXCLOUD(
         "Mixcloud",
         "rtmp://rtmp.mixcloud.com/broadcast",
-        "Mixcloud Pro required. Open Mixcloud setup and paste its reusable key.",
+        "Necesitas Mixcloud Pro. Abre su configuración y pega la clave reutilizable.",
         "https://www.mixcloud.com/live/new/"
     ),
-    CUSTOM("Custom", "", "Enter RTMP or RTMPS server credentials.", null),
+    CUSTOM("Personalizado", "", "Introduce los datos del servidor RTMP o RTMPS.", null),
     /** No stream: camera video with mixer audio is only saved to the phone. */
-    LOCAL("Phone only (record video)", "", "Save camera video with mixer audio to Movies/DJMRec. Nothing is streamed.", null)
+    LOCAL("Solo móvil (grabar vídeo)", "", "Guarda el vídeo de la cámara con el audio de la mesa en Movies/DJMRec. No se emite nada.", null)
 }
 
 enum class LiveVideoMode(val label: String) {
-    ARTWORK("Custom artwork"),
-    BACK_CAMERA("Rear camera"),
-    FRONT_CAMERA("Front camera")
+    ARTWORK("Imagen propia"),
+    BACK_CAMERA("Cámara trasera"),
+    FRONT_CAMERA("Cámara frontal")
 }
 
 /**
@@ -45,7 +45,7 @@ data class LiveStreamQuality(
     val preset: Boolean = true
 ) {
     val detail: String
-        get() = (if (preset) "" else "Custom \u00b7 ") + "${height}p \u00b7 ${videoBitrate / 1_000_000} Mbps"
+        get() = (if (preset) "" else "Personalizada \u00b7 ") + "${height}p \u00b7 ${videoBitrate / 1_000_000} Mbps"
 
     companion object {
         val P720 = LiveStreamQuality("720", "720p", 1280, 720, 5_000_000)
@@ -75,7 +75,15 @@ data class LiveStreamConfig(
     /** Also save camera video + mixer audio as MP4 segments in Movies/DJMRec. */
     val recordVideo: Boolean = platform == LivePlatform.LOCAL,
     /** Start the normal lossless audio recording together with the stream. */
-    val alsoRecordAudio: Boolean = true
+    val alsoRecordAudio: Boolean = true,
+    /**
+     * Phone-only recording opens the camera as a preview first; video (and the audio set, with
+     * [alsoRecordAudio]) starts only when the user presses Record, and stopping returns to the
+     * preview for the next clip.
+     */
+    val previewFirst: Boolean = false,
+    /** Camera frame rate asked for; 60 falls back to 30 where the camera cannot deliver it. */
+    val fps: Int = 30
 ) {
     /** Video bitrate follows the selected [quality] preset. */
     val videoBitrate: Int
@@ -86,17 +94,17 @@ data class LiveStreamConfig(
         get() = platform != LivePlatform.LOCAL
 
     fun endpoint(): String {
-        require(streams) { "Phone-only recording has no stream destination" }
+        require(streams) { "La grabación en el móvil no tiene destino de emisión" }
         val server = serverUrl.trim().trimEnd('/')
         val key = streamKey.trim().trimStart('/')
         require(server.startsWith("rtmp://") || server.startsWith("rtmps://")) {
-            "Server URL must start with rtmp:// or rtmps://"
+            "La URL del servidor debe empezar por rtmp:// o rtmps://"
         }
         require(runCatching { URI(server).host }.getOrNull()?.isNotBlank() == true) {
-            "Enter a valid RTMP server URL"
+            "Introduce una URL de servidor RTMP válida"
         }
-        require(key.isNotEmpty()) { "Stream key is required" }
-        require(!key.any(Char::isWhitespace)) { "Stream key cannot contain spaces" }
+        require(key.isNotEmpty()) { "La clave de emisión es obligatoria" }
+        require(!key.any(Char::isWhitespace)) { "La clave de emisión no puede tener espacios" }
         return "$server/$key"
     }
 }
@@ -112,7 +120,7 @@ enum class LiveStreamStatus {
 
 data class LiveStreamState(
     val status: LiveStreamStatus = LiveStreamStatus.IDLE,
-    val message: String = "Ready to stream",
+    val message: String = "Listo para emitir",
     val platform: LivePlatform? = null,
     val videoMode: LiveVideoMode = LiveVideoMode.ARTWORK,
     val bitrateBitsPerSecond: Long = 0,
@@ -138,6 +146,11 @@ data class LiveStreamState(
     /** The open camera can blur the background in video (Camera2 continuous bokeh). */
     val backgroundBlurSupported: Boolean = false,
     val backgroundBlur: Boolean = false,
+    /** Electronic video stabilization (Camera2 CONTROL_VIDEO_STABILIZATION_MODE). */
+    val stabilizationSupported: Boolean = false,
+    val stabilization: Boolean = false,
+    /** Frame rate the camera actually records at in this session. */
+    val cameraFps: Int = 30,
     /** Fixed shutter + ISO chosen by the user; null while the camera sets exposure itself. */
     val manualExposure: ManualExposure? = null,
     /** What the open camera allows for manual exposure; null if it has no manual sensor control. */

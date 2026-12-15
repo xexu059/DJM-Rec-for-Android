@@ -31,10 +31,10 @@ data class RecoverySummary(val recovered: Int, val removed: Int, val failed: Int
     val hasWork: Boolean get() = recovered + removed + failed > 0
     val message: String
         get() = buildString {
-            append("Interrupted recording recovery finished.")
-            if (recovered > 0) append(" Recovered $recovered file(s).")
-            if (removed > 0) append(" Removed $removed empty file(s).")
-            if (failed > 0) append(" $failed file(s) need manual inspection.")
+            append("Se recuperaron grabaciones interrumpidas.")
+            if (recovered > 0) append(" Archivos recuperados: $recovered.")
+            if (removed > 0) append(" Archivos vacíos eliminados: $removed.")
+            if (failed > 0) append(" Archivos que hay que revisar a mano: $failed.")
         }
 }
 

@@ -18,7 +18,7 @@ data class RecordingHealth(
     val remainingSeconds: Long = 0
 ) {
     companion object {
-        val Ready = RecordingHealth(RecordingHealthLevel.READY, "Waiting for recording")
+        val Ready = RecordingHealth(RecordingHealthLevel.READY, "Esperando grabación")
     }
 }
 
@@ -65,7 +65,7 @@ object RecordingHealthEvaluator {
         if (!input.streamOpen) {
             return RecordingHealth(
                 RecordingHealthLevel.ERROR,
-                "Audio stream closed unexpectedly",
+                "El audio se cerró de forma inesperada",
                 input.freeBytes,
                 input.remainingSeconds
             )
@@ -73,7 +73,7 @@ object RecordingHealthEvaluator {
         if (input.writerErrorCode != 0) {
             return RecordingHealth(
                 RecordingHealthLevel.ERROR,
-                "Storage writer failed (code ${input.writerErrorCode})",
+                "Falló la escritura en el almacenamiento (código ${input.writerErrorCode})",
                 input.freeBytes,
                 input.remainingSeconds
             )
@@ -82,7 +82,7 @@ object RecordingHealthEvaluator {
             (input.freeBytes in 0..input.minimumFreeBytes || input.remainingSeconds in 0..59)) {
             return RecordingHealth(
                 RecordingHealthLevel.LOW_STORAGE,
-                "Less than one minute of storage remains",
+                "Queda menos de un minuto de almacenamiento",
                 input.freeBytes,
                 input.remainingSeconds
             )
@@ -93,7 +93,7 @@ object RecordingHealthEvaluator {
         if (input.usbIso && input.packetDelta <= 0) {
             return RecordingHealth(
                 RecordingHealthLevel.USB_UNSTABLE,
-                "USB audio packets stopped",
+                "Se dejaron de recibir paquetes de audio USB",
                 input.freeBytes,
                 input.remainingSeconds
             )
@@ -101,7 +101,7 @@ object RecordingHealthEvaluator {
         if (input.usbIso && (input.missedPacketDelta > 0 || input.resubmitFailures > 0)) {
             return RecordingHealth(
                 RecordingHealthLevel.USB_UNSTABLE,
-                "USB packet loss detected",
+                "Se detectó pérdida de paquetes USB",
                 input.freeBytes,
                 input.remainingSeconds
             )
@@ -109,7 +109,7 @@ object RecordingHealthEvaluator {
         if (input.xRuns > 0) {
             return RecordingHealth(
                 RecordingHealthLevel.USB_UNSTABLE,
-                "Audio buffer overrun detected",
+                "Se desbordó el búfer de audio",
                 input.freeBytes,
                 input.remainingSeconds
             )
@@ -117,7 +117,7 @@ object RecordingHealthEvaluator {
         if (DevicePowerPolicy.overheating(input.thermalStatus)) {
             return RecordingHealth(
                 RecordingHealthLevel.OVERHEATING,
-                "Phone is overheating: video frame rate and bitrate reduced. Shade or cool the phone",
+                "El móvil se está calentando: fps y calidad de vídeo reducidos. Ponlo a la sombra o enfríalo",
                 input.freeBytes,
                 input.remainingSeconds
             )
@@ -128,14 +128,14 @@ object RecordingHealthEvaluator {
         if (input.usbIso && input.byteDelta > 0 && (input.nonZeroByteDelta == 0L || input.selectedPeakDb?.let { it <= -60f } == true)) {
             return RecordingHealth(
                 RecordingHealthLevel.SILENCE,
-                "USB connected; no audible signal on the selected channels",
+                "USB conectado; sin señal audible en los canales elegidos",
                 input.freeBytes,
                 input.remainingSeconds
             )
         }
         return RecordingHealth(
             RecordingHealthLevel.GOOD,
-            if (input.recording) "Recording healthy" else "USB signal ready",
+            if (input.recording) "Grabación correcta" else "Señal USB lista",
             input.freeBytes,
             input.remainingSeconds
         )
@@ -143,7 +143,7 @@ object RecordingHealthEvaluator {
 
     private fun batteryWarning(input: RecordingHealthInput) = RecordingHealth(
         RecordingHealthLevel.LOW_BATTERY,
-        "Battery ${input.batteryPercent}% and not charging: connect power",
+        "Batería al ${input.batteryPercent}% y sin cargar: conecta la corriente",
         input.freeBytes,
         input.remainingSeconds
     )

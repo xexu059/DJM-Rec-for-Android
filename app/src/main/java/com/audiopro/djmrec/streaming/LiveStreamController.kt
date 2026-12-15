@@ -106,6 +106,9 @@ class LiveStreamController(context: Context) : ConnectChecker {
     /** Camera output size of the prepared stream (sensor orientation, e.g. 3840x2160). */
     @Volatile
     private var cameraOutputSize: android.util.Size? = null
+    /** Camera frame rate of the current session: [LiveStreamConfig.fps] if the camera supports it. */
+    @Volatile
+    private var cameraFps = 30
     private val cameraControl = Handler(cameraControlThread.looper)
 
     private val recordListener = object : RecordController.Listener {
@@ -115,7 +118,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
 
         override fun onError(e: Exception?) {
             val reason = e?.message ?: "write error"
-            runCatching { executor.execute { stopVideoRecording("Video recording stopped: $reason") } }
+            runCatching { executor.execute { stopVideoRecording("La grabación de vídeo se detuvo: $reason") } }
         }
     }
 
@@ -123,27 +126,27 @@ class LiveStreamController(context: Context) : ConnectChecker {
         val endpoint = if (!config.streams) null else runCatching { config.endpoint() }.getOrElse {
             _state.value = LiveStreamState(
                 LiveStreamStatus.ERROR,
-                it.message ?: "Invalid streaming settings",
+                it.message ?: "Ajustes de emisión no válidos",
                 config.platform,
                 config.videoMode
             )
             return
         }
         if (!config.streams && config.videoMode == LiveVideoMode.ARTWORK) {
-            reject("Choose the rear or front camera to record video", config.platform, config.videoMode)
+            reject("Elige la cámara trasera o la frontal para grabar vídeo", config.platform, config.videoMode)
             return
         }
         if (_state.value.isActive) return
         _state.value = LiveStreamState(
             LiveStreamStatus.PREPARING,
-            "Preparing AAC and H.264 encoders",
+            "Preparando los codificadores AAC y H.264",
             config.platform,
             config.videoMode
         )
         executor.execute {
             runCatching { startInternal(config, sampleRate, endpoint) }.onFailure { error ->
                 stopInternal(LiveStreamState(LiveStreamStatus.ERROR,
-                    "Livestream setup failed (${error.javaClass.simpleName}). Check camera access and retry.",
+                    "Falló la preparación (${error.javaClass.simpleName}). Revisa el acceso a la cámara e inténtalo de nuevo.",
                     config.platform, config.videoMode))
             }
         }
@@ -157,7 +160,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
             stopInternal(
                 LiveStreamState(
                     LiveStreamStatus.ERROR,
-                    "Choose custom artwork before going live",
+                    "Elige una imagen antes de empezar",
                     config.platform,
                     config.videoMode
                 )
@@ -167,14 +170,19 @@ class LiveStreamController(context: Context) : ConnectChecker {
         val audioFormat = StreamAudioFormat.fromCapture(sampleRate)
         if (audioFormat == null) {
             stopInternal(LiveStreamState(LiveStreamStatus.ERROR,
-                "Mixer reported unsupported rate $sampleRate Hz. Reconnect the mixer to detect its clock again.",
+                "La mesa indicó una frecuencia no compatible ($sampleRate Hz). Vuelve a conectarla para detectarla otra vez.",
                 config.platform, config.videoMode))
             return
         }
         this.config = config
         cameraFramesCaptured.set(0)
         adaptiveVideoBitrate = AdaptiveVideoBitrate(config.videoBitrate)
-        recordBitrate = VideoRecordingPolicy.recordBitrate(config.quality.height)
+        cameraFps = if (config.fps > 30 && config.videoMode != LiveVideoMode.ARTWORK &&
+            cameraSupportsFps(config.videoMode == LiveVideoMode.FRONT_CAMERA,
+                config.quality.width, config.quality.height, config.fps)) config.fps else 30
+        // 60 fps carries twice the pictures: give the file half again the bitrate.
+        recordBitrate = VideoRecordingPolicy.recordBitrate(config.quality.height) *
+            (if (cameraFps > 30) 3 else 2) / 2
         lastFocusDistance = null
         lastIso = null
         lastExposureTimeNs = null
@@ -186,7 +194,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
             VideoRecordingPolicy.minutesRemaining(freeBytes, recordBitrate) >= 5
         if (!config.streams && !videoStorageOk) {
             stopInternal(LiveStreamState(LiveStreamStatus.ERROR,
-                "Not enough free storage for video. Free at least ${VideoRecordingPolicy.MIN_FREE_BYTES / 1_000_000_000 + 1} GB and try again.",
+                "No hay espacio para el vídeo. Libera al menos ${VideoRecordingPolicy.MIN_FREE_BYTES / 1_000_000_000 + 1} GB e inténtalo de nuevo.",
                 config.platform, config.videoMode))
             return
         }
@@ -215,7 +223,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
         val candidate = RtmpStream(appContext, this, videoSource, audioSource)
         candidate.setEncoderErrorCallback(object : CodecErrorCallback {
             override fun onCodecError(type: CodecTypeError, e: MediaCodec.CodecException) {
-                sourceFailure("${type.label()} encoder failed: ${e.diagnosticInfo}")
+                sourceFailure("Falló el codificador ${type.label()}: ${e.diagnosticInfo}")
             }
 
             override fun onEncodeError(type: CodecTypeError, e: IllegalStateException): Boolean {
@@ -238,31 +246,44 @@ class LiveStreamController(context: Context) : ConnectChecker {
                     "AAC=${audioFormat.encoderRate}Hz/${audioBitrate}bps; FIR resampling=${sampleRate != audioFormat.encoderRate}")
             check(candidate.prepareAudio(sampleRate = audioFormat.encoderRate, isStereo = true,
                 bitrate = audioBitrate)) {
-                "AAC audio preparation failed at ${audioFormat.encoderRate} Hz stereo. Check device encoder support."
+                "No se pudo preparar el audio AAC a ${audioFormat.encoderRate} Hz estéreo."
             }
             check(prepareVideo(candidate, config, recordVideo)) {
-                if (config.videoMode == LiveVideoMode.ARTWORK) "Artwork/H.264 preparation failed. Choose a readable image."
-                else "Camera/H.264 preparation failed. Close other camera apps and check camera permission."
+                if (config.videoMode == LiveVideoMode.ARTWORK) "No se pudo preparar la imagen/H.264. Elige una imagen válida."
+                else "No se pudo preparar la cámara/H.264. Cierra otras apps de cámara y revisa el permiso."
             }
         }
         if (preparation.isFailure) {
             stopInternal(LiveStreamState(LiveStreamStatus.ERROR,
-                preparation.exceptionOrNull()?.message ?: "Livestream preparation failed",
+                preparation.exceptionOrNull()?.message ?: "Falló la preparación",
                 config.platform, config.videoMode))
+            return
+        }
+        if (endpoint == null && config.previewFirst) {
+            // Phone-only with preview: camera opens, nothing is recorded until Record is pressed.
+            _state.update {
+                it.copy(
+                    status = LiveStreamStatus.LIVE,
+                    message = "Cámara lista. Pulsa Grabar para empezar el vídeo.",
+                    startedAtMillis = SystemClock.elapsedRealtime()
+                )
+            }
+            previewView?.let(::startPreviewIfReady)
+            if (overheating) applyThermalLimits()
             return
         }
         if (endpoint == null) {
             // Phone-only: the MP4 recording is the whole session.
             if (!startVideoRecording(candidate)) {
                 stopInternal(LiveStreamState(LiveStreamStatus.ERROR,
-                    "Could not start video recording. Check storage and camera access.",
+                    "No se pudo empezar a grabar vídeo. Revisa el almacenamiento y el acceso a la cámara.",
                     config.platform, config.videoMode))
                 return
             }
             _state.update {
                 it.copy(
                     status = LiveStreamStatus.LIVE,
-                    message = "Recording video to Movies/DJMRec",
+                    message = "Grabando vídeo en Movies/DJMRec",
                     startedAtMillis = SystemClock.elapsedRealtime()
                 )
             }
@@ -272,10 +293,10 @@ class LiveStreamController(context: Context) : ConnectChecker {
         }
         _state.value = LiveStreamState(
             LiveStreamStatus.CONNECTING,
-            "Connecting securely to ${config.platform.label}",
+            "Conectando de forma segura con ${config.platform.label}",
             config.platform,
             config.videoMode,
-            videoMessage = if (config.recordVideo && !recordVideo) "Not enough free storage to save video" else null
+            videoMessage = if (config.recordVideo && !recordVideo) "No hay espacio para guardar el vídeo" else null
         )
         runCatching {
             candidate.startStream(endpoint)
@@ -285,7 +306,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
             stopInternal(
                 LiveStreamState(
                     LiveStreamStatus.ERROR,
-                    "Could not start camera, encoders, or RTMP connection",
+                    "No se pudo iniciar la cámara, los codificadores o la conexión RTMP",
                     config.platform,
                     config.videoMode
                 )
@@ -317,7 +338,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
             true
         }.getOrElse { error ->
             Log.e(TAG, "Could not start video recording", error)
-            _state.update { it.copy(recordingVideo = false, videoMessage = "Could not start video recording") }
+            _state.update { it.copy(recordingVideo = false, videoMessage = "No se pudo empezar a grabar vídeo") }
             false
         }
     }
@@ -345,11 +366,11 @@ class LiveStreamController(context: Context) : ConnectChecker {
             val freeBytes = RecordingOutputManager.freeBytes()
             if (freeBytes == Long.MAX_VALUE) return@scheduleWithFixedDelay
             if (freeBytes < VideoRecordingPolicy.MIN_FREE_BYTES) {
-                stopVideoRecording("Storage almost full: video stopped so the audio recording can finish.")
+                stopVideoRecording("Almacenamiento casi lleno: se paró el vídeo para que el audio pueda terminar.")
                 return@scheduleWithFixedDelay
             }
             val minutes = VideoRecordingPolicy.minutesRemaining(freeBytes, recordBitrate)
-            val warning = if (minutes < VideoRecordingPolicy.WARN_MINUTES) "Storage: about $minutes min of video left" else null
+            val warning = if (minutes < VideoRecordingPolicy.WARN_MINUTES) "Almacenamiento: quedan unos $minutes min de vídeo" else null
             _state.update { if (it.recordingVideo && it.videoMessage != warning) it.copy(videoMessage = warning) else it }
         }, STORAGE_CHECK_SECONDS, STORAGE_CHECK_SECONDS, TimeUnit.SECONDS)
     }
@@ -359,13 +380,31 @@ class LiveStreamController(context: Context) : ConnectChecker {
         executor.execute { stopVideoRecording(null) }
     }
 
+    /** Starts saving video in a phone-only preview session (see [LiveStreamConfig.previewFirst]). */
+    fun startPreviewVideoRecording() {
+        executor.execute {
+            val active = stream ?: return@execute
+            val current = config ?: return@execute
+            if (current.streams || !current.previewFirst || active.isRecording) return@execute
+            val freeBytes = RecordingOutputManager.freeBytes()
+            if (freeBytes != Long.MAX_VALUE && VideoRecordingPolicy.minutesRemaining(freeBytes, recordBitrate) < 5) {
+                _state.update { it.copy(videoMessage = "No hay espacio para el vídeo.") }
+                return@execute
+            }
+            startVideoRecording(active)
+        }
+    }
+
     private fun stopVideoRecording(message: String?) {
         val active = stream ?: return
         storageFuture?.cancel(false)
         storageFuture = null
         if (active.isRecording) runCatching { active.stopRecord() }.onFailure { Log.e(TAG, "Stopping video failed", it) }
         val current = config
-        if (current != null && !current.streams) {
+        if (current != null && !current.streams && current.previewFirst) {
+            // Back to the preview, ready for the next clip.
+            _state.update { it.copy(recordingVideo = false, videoSegment = 0, videoMessage = message) }
+        } else if (current != null && !current.streams) {
             stopInternal(
                 if (message == null) LiveStreamState()
                 else LiveStreamState(LiveStreamStatus.ERROR, message, current.platform, current.videoMode)
@@ -443,7 +482,9 @@ class LiveStreamController(context: Context) : ConnectChecker {
      */
     fun startManualExposure() {
         val range = _state.value.manualExposureRange ?: return
+        // 1/50 s; at 60 fps a frame is shorter than that, so 1/100 s (also flicker-free at 50 Hz).
         val shutter = range.shutterTimesNs.firstOrNull { it == 1_000_000_000L / 50 }
+            ?: range.shutterTimesNs.firstOrNull { it == 1_000_000_000L / 100 }
             ?: range.shutterTimesNs.first()
         val iso = lastIso
         val time = lastExposureTimeNs
@@ -552,6 +593,33 @@ class LiveStreamController(context: Context) : ConnectChecker {
                 ?.zoomRatioRange?.let { it.lower..it.upper }
         }.onFailure { Log.e(TAG, "Reading background blur support failed", it) }.getOrNull()
     }
+
+    /** Electronic stabilization for handheld video (crops the picture slightly). */
+    fun setStabilization(enabled: Boolean) {
+        executor.execute {
+            val camera = stream?.videoSource as? Camera2Source ?: return@execute
+            onCameraControl {
+                val applied = runCatching {
+                    if (enabled) {
+                        camera.enableOpticalVideoStabilization()
+                        camera.enableVideoStabilization()
+                    } else {
+                        camera.disableVideoStabilization()
+                        true
+                    }
+                }.getOrDefault(false)
+                if (applied) _state.update { it.copy(stabilization = enabled) }
+                else Log.w(TAG, "Camera did not accept video stabilization")
+            }
+        }
+    }
+
+    private fun stabilizationSupported(camera: Camera2Source): Boolean = runCatching {
+        val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        manager.getCameraCharacteristics(camera.getCurrentCameraId())
+            .get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
+            ?.contains(CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true
+    }.getOrDefault(false)
 
     private fun onCameraControl(block: () -> Unit) {
         cameraControl.post { runCatching(block).onFailure { Log.e(TAG, "Camera control failed", it) } }
@@ -722,7 +790,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
         _state.update { state ->
             state.copy(
                 status = LiveStreamStatus.CONNECTING,
-                message = "RTMP connected; validating encoded media",
+                message = "RTMP conectado; comprobando audio y vídeo",
                 platform = current.platform,
                 videoMode = current.videoMode,
                 startedAtMillis = state.startedAtMillis.takeIf { it > 0 } ?: SystemClock.elapsedRealtime()
@@ -763,7 +831,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
         if (retrying) {
             _state.update { it.copy(
                 status = LiveStreamStatus.RECONNECTING,
-                message = "Connection interrupted. Reconnecting..."
+                message = "Conexión interrumpida. Reconectando..."
             ) }
         } else {
             val safeReason = reason.replace(current.streamKey, "***").take(160)
@@ -772,7 +840,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
                 stopInternal(
                     LiveStreamState(
                         LiveStreamStatus.ERROR,
-                        "Stream connection failed: $safeReason",
+                        "Falló la conexión de la emisión: $safeReason",
                         current.platform,
                         current.videoMode
                     )
@@ -810,12 +878,12 @@ class LiveStreamController(context: Context) : ConnectChecker {
                     videoFramesSent = videoSent,
                     cameraFramesCaptured = cameraFramesCaptured.get(),
                     message = when {
-                        mediaReady -> "Encoded audio and video are streaming"
-                        current.audioPcmBytes == 0L -> "RTMP connected; waiting for mixer PCM"
-                        audioSent == 0L -> "Mixer PCM received; waiting for AAC packets"
+                        mediaReady -> "Audio y vídeo emitiéndose"
+                        current.audioPcmBytes == 0L -> "RTMP conectado; esperando audio de la mesa"
+                        audioSent == 0L -> "Audio de la mesa recibido; esperando paquetes AAC"
                         current.videoMode != LiveVideoMode.ARTWORK && !current.cameraOpened ->
-                            "AAC ready; waiting for camera"
-                        else -> "AAC ready; waiting for H.264 packets"
+                            "AAC listo; esperando la cámara"
+                        else -> "AAC listo; esperando paquetes H.264"
                     }
                 )
             }
@@ -829,7 +897,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
             executor.execute {
                 val state = _state.value
                 if (state.isActive && !userStopping) {
-                    stopInternal(state.copy(status = LiveStreamStatus.ERROR, message = "Livestream disconnected"))
+                    stopInternal(state.copy(status = LiveStreamStatus.ERROR, message = "Directo desconectado"))
                 }
             }
         }
@@ -842,7 +910,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
             stopInternal(
                 LiveStreamState(
                     LiveStreamStatus.ERROR,
-                    "Stream key rejected by ${current.platform.label}",
+                    "${current.platform.label} rechazó la clave de emisión",
                     current.platform,
                     current.videoMode
                 )
@@ -872,19 +940,23 @@ class LiveStreamController(context: Context) : ConnectChecker {
                 override fun onCameraChanged(facing: CameraHelper.Facing) = Unit
 
                 override fun onCameraError(error: String) {
-                    onFailure("Camera failed: $error")
+                    onFailure("Falló la cámara: $error")
                 }
 
                 override fun onCameraOpened() {
                     val range = readManualExposureRange(this@apply)
                     val blur = bokehZoomRange(this@apply) != null
+                    val stabilization = stabilizationSupported(this@apply)
+                    // A (re)opened camera starts with automatic exposure, focus, colour and no blur.
                     _state.update {
-                        it.copy(cameraOpened = true, manualExposureRange = range, backgroundBlurSupported = blur)
+                        it.copy(cameraOpened = true, manualExposureRange = range, backgroundBlurSupported = blur,
+                            cameraLocks = CameraLocks(), manualExposure = null, backgroundBlur = false,
+                            stabilizationSupported = stabilization, stabilization = false, cameraFps = cameraFps)
                     }
                 }
 
                 override fun onCameraDisconnected() {
-                    onFailure("Camera disconnected")
+                    onFailure("Cámara desconectada")
                 }
             })
             enableFrameCaptureCallback(object : FrameCapturedCallback {
@@ -901,7 +973,30 @@ class LiveStreamController(context: Context) : ConnectChecker {
             }
         }
 
-    private fun videoFps(config: LiveStreamConfig): Int = if (config.videoMode == LiveVideoMode.ARTWORK) 15 else 30
+    private fun videoFps(config: LiveStreamConfig): Int =
+        if (config.videoMode == LiveVideoMode.ARTWORK) 15 else cameraFps
+
+    /**
+     * True if the first back (or front) camera offers a [fps] target range and can deliver
+     * [width]x[height] that fast to a SurfaceTexture. Checked directly: RootEncoder's
+     * getMaxSupportedFps() misreads frame durations shorter than 10 ms (120 fps cameras).
+     */
+    private fun cameraSupportsFps(front: Boolean, width: Int, height: Int, fps: Int): Boolean = runCatching {
+        val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val facing = if (front) CameraMetadata.LENS_FACING_FRONT else CameraMetadata.LENS_FACING_BACK
+        val id = manager.cameraIdList.firstOrNull {
+            manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == facing
+        } ?: return@runCatching false
+        val characteristics = manager.getCameraCharacteristics(id)
+        val ranges = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            ?: return@runCatching false
+        if (ranges.none { it.upper == fps }) return@runCatching false
+        val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?: return@runCatching false
+        val minFrameNs = map.getOutputMinFrameDuration(
+            android.graphics.SurfaceTexture::class.java, android.util.Size(width, height))
+        minFrameNs in 1..(1_000_000_000L / fps + 100_000L)
+    }.onFailure { Log.e(TAG, "Checking $fps fps support failed", it) }.getOrDefault(false)
 
     /**
      * Streaming + saving video uses a second encoder for the file at [recordBitrate], so the
@@ -966,11 +1061,11 @@ internal fun liveVideoProfiles(
 }
 
 internal fun mediaValidationFailure(state: LiveStreamState): String = when {
-    state.audioPcmBytes == 0L -> "No mixer PCM reached livestream encoder"
-    state.audioFramesSent == 0L -> "AAC encoder produced no stream packets"
-    state.usesCamera && !state.cameraOpened -> "Camera did not open"
-    state.videoFramesSent == 0L -> "H.264 encoder produced no stream packets"
-    else -> "Livestream media validation timed out"
+    state.audioPcmBytes == 0L -> "No llegó audio de la mesa al codificador"
+    state.audioFramesSent == 0L -> "El codificador AAC no produjo paquetes"
+    state.usesCamera && !state.cameraOpened -> "La cámara no se abrió"
+    state.videoFramesSent == 0L -> "El codificador H.264 no produjo paquetes"
+    else -> "Se agotó el tiempo comprobando audio y vídeo"
 }
 
 private fun CodecTypeError.label(): String = when (this) {

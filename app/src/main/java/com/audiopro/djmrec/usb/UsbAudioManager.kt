@@ -121,7 +121,7 @@ class UsbAudioManager(private val context: Context) {
                     if (_deviceState.value?.deviceName == device.deviceName) {
                         Log.i(TAG, "Mixer detached: ${device.deviceName}")
                         _deviceState.value = null
-                        _connectionNotice.value = "USB input disconnected. Reconnect to continue."
+                        _connectionNotice.value = "Entrada USB desconectada. Vuelve a conectarla para seguir."
                     }
                     refreshInputs()
                 }
@@ -174,8 +174,8 @@ class UsbAudioManager(private val context: Context) {
         if (device == null) {
             Log.w(TAG, "$reason: no connected device exposes a supported audio capture interface")
             _deviceState.value = null
-            _connectionNotice.value = if (_inputs.value.isEmpty()) "Connect a mixer or USB audio interface using a data cable."
-                else "Connected USB devices expose no audio capture input. Use the PC/Mac audio port, not a storage or Link Export connection."
+            _connectionNotice.value = if (_inputs.value.isEmpty()) "Conecta una mesa o interfaz de audio USB con un cable de datos."
+                else "Los dispositivos USB conectados no ofrecen entrada de audio. Usa el puerto de audio PC/Mac, no uno de almacenamiento ni Link Export."
             return false
         }
         Log.i(TAG, "$reason: found USB audio class device ${device.deviceName}; connecting")
@@ -235,13 +235,13 @@ class UsbAudioManager(private val context: Context) {
 
         Log.i(TAG, "UAC candidate attached: ${device.deviceName} (${device.vendorId}:${device.productId})")
         requestedDeviceName = device.deviceName
-        _connectionNotice.value = "Checking ${device.productName ?: "USB input"}..."
+        _connectionNotice.value = "Comprobando ${device.productName ?: "entrada USB"}..."
 
         if (usbManager.hasPermission(device)) {
             Log.i(TAG, "Already have permission for ${device.deviceName}; inspecting descriptors")
             inspectAndPublish(device)
         } else {
-            _connectionNotice.value = "Allow USB access to ${device.productName ?: "your input"}."
+            _connectionNotice.value = "Permite el acceso USB a ${device.productName ?: "tu entrada"}."
             Log.i(TAG, "No permission yet for ${device.deviceName}; requesting")
             requestPermission(device)
         }
@@ -269,7 +269,7 @@ class UsbAudioManager(private val context: Context) {
             }
         } else {
             Log.w(TAG, "USB permission denied for ${device.deviceName}")
-            _connectionNotice.value = "USB access denied. Open Inputs and select the device to retry."
+            _connectionNotice.value = "Acceso USB denegado. Abre Entradas y elige el dispositivo para reintentar."
         }
         refreshInputs()
     }
@@ -283,7 +283,7 @@ class UsbAudioManager(private val context: Context) {
         if (connection == null) {
             trace(device, "inspectAndPublish", "FAILED: Android could not open USB control connection")
             Log.e(TAG, "Failed to open control connection to ${device.deviceName}")
-            _connectionNotice.value = "Could not open USB input. Check permission and reconnect."
+            _connectionNotice.value = "No se pudo abrir la entrada USB. Revisa el permiso y vuelve a conectar."
             return
         }
 
@@ -378,7 +378,7 @@ class UsbAudioManager(private val context: Context) {
             Log.w(TAG, "${device.deviceName} exposes no usable isochronous IN audio streaming interface")
             _deviceState.value = null
             _connectionNotice.value = AllInOneProfile.find(device.vendorId, device.productId)?.takeIf { it == AllInOneProfile.XDJ_RX3 }?.setupHint
-                ?: "${device.productName ?: "This device"} exposes no supported PCM capture format. Try its PC/Mac audio mode. A vendor-specific format needs a verified driver profile."
+                ?: "${device.productName ?: "Este dispositivo"} no ofrece un formato de captura compatible. Prueba su modo de audio PC/Mac."
             return
         }
         Log.i(

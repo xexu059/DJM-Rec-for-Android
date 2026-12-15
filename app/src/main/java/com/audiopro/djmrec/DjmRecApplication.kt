@@ -33,7 +33,7 @@ class DjmRecApplication : Application() {
         // A crash mid-video leaves the open MP4 segment without its index; earlier parts are saved.
         val unplayableVideo = com.audiopro.djmrec.storage.VideoOutputManager.removeInterrupted(this)
         if (unplayableVideo > 0) {
-            val notice = "An interrupted video recording lost its last unfinished part; earlier parts are in Movies/DJMRec."
+            val notice = "Una grabación de vídeo interrumpida perdió su última parte; las anteriores están en Movies/DJMRec."
             _recoveryNotice.value = listOfNotNull(_recoveryNotice.value, notice).joinToString(" ")
         }
         usbAudioManager = UsbAudioManager(this)

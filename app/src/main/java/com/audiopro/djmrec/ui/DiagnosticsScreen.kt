@@ -57,9 +57,9 @@ fun DiagnosticsScreen() {
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text("Support & diagnostics", style = MaterialTheme.typography.headlineSmall)
+        Text("Ayuda y diagnóstico", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Found a bug or a mixer that misbehaves? Send us a report and we will use it to fix support for more devices.",
+            "¿Un fallo o una mesa que no va bien? Envía un informe para mejorar la compatibilidad.",
             color = TextSecondary
         )
         Surface(
@@ -76,21 +76,21 @@ fun DiagnosticsScreen() {
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary
                 )
-                Text("Bug report", style = MaterialTheme.typography.titleMedium)
+                Text("Informe de fallo", style = MaterialTheme.typography.titleMedium)
                 OutlinedTextField(
                     value = description,
                     onValueChange = { description = it; sent = false; error = null },
-                    label = { Text("What went wrong?") },
+                    label = { Text("¿Qué ha fallado?") },
                     supportingText = {
-                        Text(if (description.isBlank()) "Required - a sentence or two helps us reproduce it."
-                            else "Include what you expected and what happened.")
+                        Text(if (description.isBlank()) "Obligatorio: una o dos frases ayudan a reproducirlo."
+                            else "Cuenta qué esperabas y qué pasó.")
                     },
                     isError = description.isBlank() && error != null,
                     minLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    "The report includes this phone and Android version, the connected mixer and its USB descriptors, audio devices, app settings and recent logs. No audio recordings or file names are included. Sending also enables crash reporting so the report can be delivered.",
+                    "El informe incluye el móvil y la versión de Android, la mesa conectada y sus descriptores USB, los dispositivos de audio, los ajustes de la app y registros recientes. No incluye grabaciones ni nombres de archivo. Al enviarlo también se activan los informes de errores para poder entregarlo.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -109,7 +109,7 @@ fun DiagnosticsScreen() {
                             RemoteDiagnostics.sendManualReport(description, report) { ok ->
                                 sending = false
                                 if (ok) sent = true
-                                else error = "Could not send the report. Check your internet connection and try again."
+                                else error = "No se pudo enviar el informe. Revisa la conexión e inténtalo de nuevo."
                             }
                         }
                     }
@@ -120,13 +120,13 @@ fun DiagnosticsScreen() {
                             strokeWidth = 2.dp
                         )
                     } else {
-                        Text("Send report")
+                        Text("Enviar informe")
                     }
                 }
                 Text(
                     when {
-                        sending -> "Collecting diagnostics and sending..."
-                        sent -> "Report sent - thank you!"
+                        sending -> "Recogiendo datos y enviando..."
+                        sent -> "Informe enviado. ¡Gracias!"
                         else -> ""
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -154,14 +154,14 @@ fun DiagnosticsScreen() {
                                 }
                                 LogExporter.shareReport(context, file)
                             }.onFailure {
-                                error = "Could not export a copy: ${it.message ?: "unknown error"}"
+                                error = "No se pudo exportar una copia: ${it.message ?: "error desconocido"}"
                             }
                             exporting = false
                         }
                     }
                 ) {
                     Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.height(18.dp))
-                    Text(" Export a copy instead")
+                    Text(" Exportar una copia en su lugar")
                 }
             }
         }

@@ -59,7 +59,7 @@ fun RgbWaveform(bins: FloatArray, modifier: Modifier = Modifier, smooth: Boolean
         }
     }
     Canvas(modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(BackgroundDark)
-        .semantics { contentDescription = "Live waveform in CDJ 3-band style. Blue = low, amber = mid, white = high, mixed where bands overlap. New audio enters at right." }) {
+        .semantics { contentDescription = "Forma de onda en directo estilo CDJ de 3 bandas. Azul = graves, ámbar = medios, blanco = agudos. El audio nuevo entra por la derecha." }) {
         val lag = timeline.lag(frame.longValue, smooth && active)
         val center = size.height / 2f
         for (line in 1..5) {

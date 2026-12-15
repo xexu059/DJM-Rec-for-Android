@@ -29,8 +29,8 @@ object VideoRecordingPolicy {
 
     fun storageSummary(freeBytes: Long, videoBitrate: Int): String {
         val perHour = String.format(java.util.Locale.US, "%.1f", gigabytesPerHour(videoBitrate))
-        if (freeBytes == Long.MAX_VALUE) return "About $perHour GB per hour of video."
+        if (freeBytes == Long.MAX_VALUE) return "Unos $perHour GB por hora de vídeo."
         val minutes = minutesRemaining(freeBytes, videoBitrate)
-        return "About $perHour GB per hour of video; room for ${minutes / 60} h ${minutes % 60} min on this phone."
+        return "Unos $perHour GB por hora de vídeo; caben ${minutes / 60} h ${minutes % 60} min en este móvil."
     }
 }

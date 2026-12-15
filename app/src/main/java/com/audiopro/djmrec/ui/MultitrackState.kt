@@ -77,8 +77,8 @@ object MultitrackRows {
                 subtitle = when {
                     isMaster && source != null -> "${channels.usbLabel} · ${source.label}"
                     source != null -> channels.usbLabel
-                    channels.width == 1 -> "Mono input"
-                    else -> "Stereo input"
+                    channels.width == 1 -> "Entrada mono"
+                    else -> "Entrada estéreo"
                 },
                 fileLabel = source?.label ?: usbFileLabel,
                 // The master pair stays on the mix: its route is owned by the recording itself.

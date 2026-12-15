@@ -79,7 +79,7 @@ object SetEditor {
                 .onFailure { error ->
                     if (error is CancellationException) return@onFailure
                     Log.e(TAG, "Analysis failed", error)
-                    _state.value = EditorState.Failed("Could not read this set: ${error.message ?: "unsupported file"}", null)
+                    _state.value = EditorState.Failed("No se pudo leer este set: ${error.message ?: "archivo no compatible"}", null)
                 }
         }
     }
@@ -97,7 +97,7 @@ object SetEditor {
                         return@onFailure
                     }
                     Log.e(TAG, "Export failed", error)
-                    _state.value = EditorState.Failed("Export failed: ${error.message ?: "write error"}", analysis)
+                    _state.value = EditorState.Failed("Falló la exportación: ${error.message ?: "error de escritura"}", analysis)
                 }
         }
     }
@@ -157,7 +157,7 @@ object SetEditor {
                     _state.value = EditorState.Analyzing(recording, progress)
                 }
             }
-            if (total == 0L) throw java.io.IOException("the file holds no audio")
+            if (total == 0L) throw java.io.IOException("el archivo no tiene audio")
             return EditorAnalysis(
                 recording, rate, decoder.channels, decoder.bitsPerSample, total,
                 hopPeaks.copyOf(hops), meter
@@ -174,13 +174,13 @@ object SetEditor {
         val format = settings.format
         val name = editedName(recording.title, format)
         val output = RecordingOutputManager.createNamed(context, name, format)
-            ?: throw java.io.IOException("could not create $name in Music/DJMRec")
+            ?: throw java.io.IOException("no se pudo crear $name en Music/DJMRec")
         val bits = if (analysis.bitsPerSample >= 24) 24 else 16
         val handle = NativeAudioFileWriter.open(output.descriptor.fd, format.nativeValue, analysis.sampleRate, 2, bits)
         runCatching { output.descriptor.close() } // the native writer holds its own duplicate
         if (handle == 0L) {
             RecordingOutputManager.abandon(context, output)
-            throw java.io.IOException("could not open the ${format.name} encoder")
+            throw java.io.IOException("no se pudo abrir el codificador ${format.name}")
         }
         var handleOpen = true
         try {
@@ -205,7 +205,7 @@ object SetEditor {
                     if (frames <= 0) break
                     toStereo(source, decoder.channels, stereo, frames)
                     processor.process(stereo, frames, emit)
-                    if (writeFailed) throw java.io.IOException("storage write failed")
+                    if (writeFailed) throw java.io.IOException("falló la escritura en el almacenamiento")
                     position += frames
                     val progress = (position.toFloat() / max(1L, endFrame)).coerceAtMost(0.99f)
                     if (progress - lastProgress >= 0.01f) {
@@ -215,12 +215,12 @@ object SetEditor {
                 }
             }
             processor.finish(emit)
-            if (writeFailed) throw java.io.IOException("storage write failed")
+            if (writeFailed) throw java.io.IOException("falló la escritura en el almacenamiento")
             handleOpen = false
-            if (!NativeAudioFileWriter.close(handle)) throw java.io.IOException("could not finalize the file")
+            if (!NativeAudioFileWriter.close(handle)) throw java.io.IOException("no se pudo cerrar el archivo")
             val durationMillis = processor.outputFrames * 1000 / analysis.sampleRate
             if (!RecordingOutputManager.finalize(context, output, durationMillis)) {
-                throw java.io.IOException("could not publish $name")
+                throw java.io.IOException("no se pudo publicar $name")
             }
             return output.uri to name
         } catch (error: Throwable) {

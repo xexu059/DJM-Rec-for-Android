@@ -159,8 +159,8 @@ fun MultitrackContent(
     if (tracks.isEmpty()) {
         Box(modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
             Text(
-                "This input has a single stereo pair, so there is nothing to record next to the master. " +
-                    "Advanced mode needs a mixer or interface with more than 2 channels.",
+                "Esta entrada tiene un solo par estéreo, así que no hay nada que grabar junto al máster. " +
+                    "El modo avanzado necesita una mesa o interfaz con más de 2 canales.",
                 style = MaterialTheme.typography.bodyMedium, color = TextSecondary
             )
         }
@@ -176,9 +176,9 @@ fun MultitrackContent(
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.width(if (compact) TrackHeaderWidthCompact else TrackHeaderWidth).padding(start = 8.dp)) {
-                    Text("TRACKS", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                    Text("PISTAS", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
                         color = TextSecondary)
-                    Text(if (active) "$armedCount armed + master" else "Starting input...",
+                    Text(if (active) "$armedCount activas + máster" else "Iniciando entrada...",
                         style = MaterialTheme.typography.labelSmall, color = TextSecondary, maxLines = 1)
                 }
                 TimelineRuler(
@@ -239,8 +239,8 @@ private fun TrackRow(
 ) {
     val number = track.index + 1
     val gainText = if (track.isMaster) formatGain(masterGainDb.toFloat(), decimals = false) else formatGain(track.gainDb)
-    val gainDescription = if (track.isMaster) "Master gain $gainText, change in Recording setup"
-        else "Track $number gain $gainText"
+    val gainDescription = if (track.isMaster) "Ganancia máster $gainText, cámbiala en Configuración de grabación"
+        else "Ganancia de la pista $number $gainText"
     Row(Modifier.fillMaxWidth().height(if (compact) TrackRowHeightCompact else TrackRowHeight)) {
         if (compact) {
             // One line: arm, then the title and gain; the header opens the track sheet.
@@ -248,7 +248,7 @@ private fun TrackRow(
                 Modifier.width(TrackHeaderWidthCompact).fillMaxHeight()
                     .background(SurfaceVariantDark.copy(alpha = 0.35f))
                     .clickable(enabled = track.isMaster || !locked, role = Role.Button,
-                        onClickLabel = if (track.isMaster) "Open recording setup" else "Track source and gain") { onOpenTrack() }
+                        onClickLabel = if (track.isMaster) "Abrir configuración de grabación" else "Fuente y ganancia de la pista") { onOpenTrack() }
                     .padding(start = 2.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -283,7 +283,7 @@ private fun TrackRow(
                     dimmed = !track.armed && !track.isMaster,
                     recording = recording,
                     modifier = Modifier.fillMaxSize().semantics {
-                        contentDescription = "Track $number waveform, ${track.subtitle}"
+                        contentDescription = "Forma de onda de la pista $number, ${track.subtitle}"
                     }
                 )
                 Text(track.subtitle, style = MaterialTheme.typography.labelSmall, color = TextSecondary,
@@ -294,8 +294,8 @@ private fun TrackRow(
             }
             Spacer(Modifier.height(4.dp))
             TrackMeter(levels, Modifier.fillMaxWidth().height(if (compact) 6.dp else 8.dp).semantics {
-                contentDescription = "Track $number level, peak ${maxOf(levels.left.peakDb, levels.right.peakDb).toInt()} dBFS" +
-                    if (levels.left.isClipping || levels.right.isClipping) ", clipping" else ""
+                contentDescription = "Nivel de la pista $number, pico ${maxOf(levels.left.peakDb, levels.right.peakDb).toInt()} dBFS" +
+                    if (levels.left.isClipping || levels.right.isClipping) ", saturando" else ""
             })
         }
     }
@@ -307,7 +307,7 @@ private fun ArmControl(track: MultitrackTrack, number: Int, recording: Boolean, 
     if (track.isMaster) {
         Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 2.dp), contentAlignment = Alignment.Center) {
             Surface(shape = RoundedCornerShape(6.dp), color = AccentRed.copy(alpha = 0.16f)) {
-                Text("MASTER", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                Text("MÁSTER", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
                     color = AccentRed, maxLines = 1, softWrap = false,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
             }
@@ -319,8 +319,8 @@ private fun ArmControl(track: MultitrackTrack, number: Int, recording: Boolean, 
         onCheckedChange = onArm,
         enabled = !locked,
         modifier = Modifier.semantics {
-            contentDescription = "Record track $number, ${track.title}"
-            stateDescription = if (track.armed) "Armed" else "Not armed"
+            contentDescription = "Grabar pista $number, ${track.title}"
+            stateDescription = if (track.armed) "Activa" else "No activa"
         }
     ) {
         Icon(
@@ -343,7 +343,7 @@ private fun TrackTitle(track: MultitrackTrack, number: Int, showDropdown: Boolea
         Text(track.title, style = MaterialTheme.typography.titleSmall, color = TextPrimary,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         if (track.routingError != null) {
-            Icon(Icons.Default.WarningAmber, "Routing problem", Modifier.padding(start = 2.dp).size(16.dp), tint = AccentAmber)
+            Icon(Icons.Default.WarningAmber, "Problema de enrutado", Modifier.padding(start = 2.dp).size(16.dp), tint = AccentAmber)
         }
         if (showDropdown && track.sourceOptions.isNotEmpty()) {
             Icon(Icons.Default.ArrowDropDown, null, Modifier.size(20.dp),
@@ -360,7 +360,7 @@ private fun SourceSelector(track: MultitrackTrack, number: Int, enabled: Boolean
     Box {
         Box(
             Modifier.fillMaxWidth().heightIn(min = 32.dp)
-                .clickable(enabled = routable && enabled, role = Role.Button, onClickLabel = "Change source") { expanded = true }
+                .clickable(enabled = routable && enabled, role = Role.Button, onClickLabel = "Cambiar fuente") { expanded = true }
                 .padding(start = 4.dp),
             contentAlignment = Alignment.CenterStart
         ) {
@@ -381,7 +381,7 @@ private fun SourceSelector(track: MultitrackTrack, number: Int, enabled: Boolean
                         }
                     },
                     leadingIcon = {
-                        if (selected) Icon(Icons.Default.Check, "Selected") else Spacer(Modifier.size(24.dp))
+                        if (selected) Icon(Icons.Default.Check, "Seleccionada") else Spacer(Modifier.size(24.dp))
                     },
                     onClick = {
                         expanded = false
@@ -424,11 +424,11 @@ private fun TrackSheet(
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Track ${track.index + 1}", style = MaterialTheme.typography.headlineSmall)
+            Text("Pista ${track.index + 1}", style = MaterialTheme.typography.headlineSmall)
             Text("${track.title} · ${track.channels.usbLabel}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-            if (!enabled) Text("Track settings are locked while recording.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            if (!enabled) Text("Los ajustes de pista se bloquean mientras se graba.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             if (track.sourceOptions.isNotEmpty()) {
-                Text("Mixer source", style = MaterialTheme.typography.titleSmall)
+                Text("Fuente de la mesa", style = MaterialTheme.typography.titleSmall)
                 track.routingError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AccentAmber) }
                 Column(Modifier.selectableGroup()) {
                     track.sourceOptions.forEach { option ->
@@ -450,11 +450,11 @@ private fun TrackSheet(
                 }
                 HorizontalDivider(color = OutlineSubtle)
             }
-            Text("Gain", style = MaterialTheme.typography.titleSmall)
+            Text("Ganancia", style = MaterialTheme.typography.titleSmall)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(formatGain(value), style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Monospace),
                     modifier = Modifier.weight(1f))
-                TextButton(onClick = { value = 0f; onGain(0f, true) }, enabled = enabled) { Text("Reset to 0 dB") }
+                TextButton(onClick = { value = 0f; onGain(0f, true) }, enabled = enabled) { Text("Volver a 0 dB") }
             }
             Slider(
                 value = value,
@@ -463,12 +463,12 @@ private fun TrackSheet(
                 valueRange = -24f..12f,
                 steps = 71,
                 enabled = enabled,
-                modifier = Modifier.semantics { contentDescription = "Track ${track.index + 1} gain in decibels" }
+                modifier = Modifier.semantics { contentDescription = "Ganancia de la pista ${track.index + 1} en decibelios" }
             )
-            Text("0 dB keeps the input level exactly. Above 0 dB this track's own limiter keeps peaks under -1 dBFS; it never affects the other tracks.",
+            Text("0 dB mantiene el nivel exacto. Por encima de 0 dB, el limitador propio de la pista frena los picos bajo -1 dBFS; nunca afecta a otras pistas.",
                 style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             StereoVuMeter(levels)
-            Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Done") }
+            Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Hecho") }
             Spacer(Modifier.height(8.dp))
         }
     }

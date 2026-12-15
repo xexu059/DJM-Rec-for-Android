@@ -56,11 +56,11 @@ import com.audiopro.djmrec.update.AppUpdate
 import com.audiopro.djmrec.update.UpdateChecker
 
 private enum class Destination(val route: String, val label: String, val icon: ImageVector) {
-    RECORDING("record", "Record", Icons.Filled.FiberManualRecord),
-    LIVE("live", "Go Live", Icons.Filled.LiveTv),
-    RECORDINGS("recordings", "Recordings", Icons.Filled.LibraryMusic),
-    SETTINGS("settings", "Settings", Icons.Filled.Settings),
-    SUPPORT("support", "Support & diagnostics", Icons.Filled.BugReport)
+    RECORDING("record", "Grabar", Icons.Filled.FiberManualRecord),
+    LIVE("live", "Vídeo y directo", Icons.Filled.LiveTv),
+    RECORDINGS("recordings", "Grabaciones", Icons.Filled.LibraryMusic),
+    SETTINGS("settings", "Ajustes", Icons.Filled.Settings),
+    SUPPORT("support", "Ayuda y diagnóstico", Icons.Filled.BugReport)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,7 +84,8 @@ fun MainScreen(viewModel: MainViewModel) {
     var availableUpdate by remember { mutableStateOf<AppUpdate?>(null) }
 
     LaunchedEffect(Unit) {
-        availableUpdate = UpdateChecker.check(context.applicationContext)
+        // Personal build: the original app's GitHub releases are a different app, so no update prompt.
+        availableUpdate = null
     }
 
     // djmrec://<route> deep links land here and navigate once the shell is up.
@@ -99,7 +100,7 @@ fun MainScreen(viewModel: MainViewModel) {
     recoveryNotice?.let { message ->
         AlertDialog(
             onDismissRequest = application::dismissRecoveryNotice,
-            title = { Text("Recording recovered") },
+            title = { Text("Grabación recuperada") },
             text = { Text(message) },
             confirmButton = {
                 TextButton(onClick = application::dismissRecoveryNotice) { Text("OK") }
@@ -118,19 +119,19 @@ fun MainScreen(viewModel: MainViewModel) {
                 UpdateChecker.defer(context, update.tag)
                 availableUpdate = null
             },
-            title = { Text("DJM REC ${update.version} available") },
-            text = { Text("A newer release is ready on GitHub. Recording will never be interrupted for an update.") },
+            title = { Text("DJM REC ${update.version} disponible") },
+            text = { Text("Hay una versión nueva en GitHub. Una actualización nunca interrumpe una grabación.") },
             confirmButton = {
                 Button(onClick = {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.releaseUrl)))
                     availableUpdate = null
-                }) { Text("View update") }
+                }) { Text("Ver actualización") }
             },
             dismissButton = {
                 TextButton(onClick = {
                     UpdateChecker.defer(context, update.tag)
                     availableUpdate = null
-                }) { Text("Later") }
+                }) { Text("Más tarde") }
             }
         )
     }
@@ -167,18 +168,18 @@ fun MainScreen(viewModel: MainViewModel) {
                 actions = {
                     var menuOpen by remember { mutableStateOf(false) }
                     IconButton(onClick = { menuOpen = true }) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "More options", tint = TextPrimary)
+                        Icon(Icons.Filled.MoreVert, contentDescription = "Más opciones", tint = TextPrimary)
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(
                             leadingIcon = { Icon(Icons.Filled.BugReport, contentDescription = null, tint = TextSecondary) },
-                            text = { Text("Support & diagnostics") },
+                            text = { Text("Ayuda y diagnóstico") },
                             onClick = { menuOpen = false; selectedDestination = Destination.SUPPORT }
                         )
                         HorizontalDivider(color = OutlineSubtle)
                         DropdownMenuItem(
                             leadingIcon = { Icon(Icons.Filled.Coffee, contentDescription = null, tint = TextSecondary) },
-                            text = { Text("Buy me a coffee") },
+                            text = { Text("Invítame a un café") },
                             onClick = {
                                 menuOpen = false
                                 context.startActivity(

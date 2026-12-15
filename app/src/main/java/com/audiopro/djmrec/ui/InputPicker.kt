@@ -34,16 +34,16 @@ fun InputPicker(viewModel: MainViewModel, onDismiss: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Audio inputs", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                    IconButton(onClick = viewModel::refreshInputs) { Icon(Icons.Default.Refresh, "Refresh USB devices") }
+                    Text("Entradas de audio", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                    IconButton(onClick = viewModel::refreshInputs) { Icon(Icons.Default.Refresh, "Buscar dispositivos USB") }
                 }
-                Text(if (locked) "Input stays locked while recording, connecting or streaming."
-                    else "Choose your mixer or audio interface. USB permission may be requested.",
+                Text(if (locked) "La entrada queda bloqueada mientras se graba, conecta o emite."
+                    else "Elige tu mesa o interfaz de audio. Puede que se pida permiso USB.",
                     style = MaterialTheme.typography.bodyMedium)
             }
             notice?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
             if (inputs.isEmpty()) item {
-                Text("No USB devices detected. Connect the PC/Mac audio port using a data cable and enable USB host/OTG if your phone requires it.")
+                Text("No se detectan dispositivos USB. Conecta el puerto de audio PC/Mac con un cable de datos y activa USB OTG si tu móvil lo necesita.")
             }
             items(inputs, key = { it.deviceName }) { input ->
                 val selected = input.deviceName == device?.deviceName
@@ -58,9 +58,9 @@ fun InputPicker(viewModel: MainViewModel, onDismiss: () -> Unit) {
                             Text(input.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(when {
                                 selected -> device!!.profileDescription
-                                !input.captureCandidate -> "No USB audio input advertised"
-                                !input.hasPermission -> "Tap to allow USB access"
-                                else -> "Tap to inspect audio input"
+                                !input.captureCandidate -> "No anuncia entrada de audio USB"
+                                !input.hasPermission -> "Toca para permitir el acceso USB"
+                                else -> "Toca para revisar la entrada de audio"
                             }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -68,10 +68,10 @@ fun InputPicker(viewModel: MainViewModel, onDismiss: () -> Unit) {
             }
             device?.let { input -> item {
                 Text(input.profileDescription, style = MaterialTheme.typography.titleSmall)
-                Text(input.allInOneProfile?.setupHint ?: "Check both stereo meters and listen to a short saved test before a full set. Automatic detection cannot identify an undocumented proprietary format.",
+                Text(input.allInOneProfile?.setupHint ?: "Comprueba los dos medidores y escucha una prueba corta antes de un set completo. La detección automática no reconoce formatos propietarios sin documentar.",
                     style = MaterialTheme.typography.bodySmall)
             } }
-            item { Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Done") } }
+            item { Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Hecho") } }
         }
     }
 }

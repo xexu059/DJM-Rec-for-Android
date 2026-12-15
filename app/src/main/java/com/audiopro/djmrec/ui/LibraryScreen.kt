@@ -53,8 +53,8 @@ fun LibraryScreen(onBack: (() -> Unit)? = null) {
         if (uri != null && target != null) scope.launch {
             busy = true
             withContext(Dispatchers.IO) { runCatching { RecordingLibrary.export(context, target, uri) } }
-                .onSuccess { snackbarHostState.showSnackbar("Exported \"${target.displayName}\"") }
-                .onFailure { error = it.message ?: "Could not export a copy. Check free storage and choose a different location." }
+                .onSuccess { snackbarHostState.showSnackbar("Exportado \"${target.displayName}\"") }
+                .onFailure { error = it.message ?: "No se pudo exportar una copia. Revisa el espacio libre y elige otro sitio." }
             busy = false
         }
         exportTarget = null
@@ -65,11 +65,11 @@ fun LibraryScreen(onBack: (() -> Unit)? = null) {
             putExtra(Intent.EXTRA_STREAM, recording.uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             clipData = android.content.ClipData.newRawUri(recording.displayName, recording.uri)
-        }, "Share set")) }.onFailure { error = "No sharing app is available" }
+        }, "Compartir set")) }.onFailure { error = "No hay ninguna app para compartir" }
     }
     LaunchedEffect(refresh) {
         withContext(Dispatchers.IO) { runCatching { RecordingLibrary.list(context) } }
-            .onSuccess { recordings = it }.onFailure { error = it.message ?: "Could not load recordings. Check storage permission and refresh." }
+            .onSuccess { recordings = it }.onFailure { error = it.message ?: "No se pudieron cargar las grabaciones. Revisa el permiso de almacenamiento y actualiza." }
         loading = false
     }
     DisposableEffect(Unit) {
@@ -82,20 +82,20 @@ fun LibraryScreen(onBack: (() -> Unit)? = null) {
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Your recordings", style = MaterialTheme.typography.headlineSmall)
-                Text("${recordings.size} recordings / ${sizeLabel(recordings.sumOf { it.size })}", color = TextSecondary,
+                Text("Tus grabaciones", style = MaterialTheme.typography.headlineSmall)
+                Text("${recordings.size} grabaciones / ${sizeLabel(recordings.sumOf { it.size })}", color = TextSecondary,
                     style = MaterialTheme.typography.bodySmall)
             }
-            IconButton(onClick = { refresh++ }) { Icon(Icons.Default.Refresh, "Refresh sets") }
+            IconButton(onClick = { refresh++ }) { Icon(Icons.Default.Refresh, "Actualizar sets") }
         }
         OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-            placeholder = { Text("Search recordings") }, leadingIcon = { Icon(Icons.Default.Search, null) })
+            placeholder = { Text("Buscar grabaciones") }, leadingIcon = { Icon(Icons.Default.Search, null) })
         if (busy || loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         val visible = recordings.filter { it.displayName.contains(query, ignoreCase = true) }
         if (visible.isEmpty() && !loading) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text(if (query.isBlank()) "Your saved recordings will appear here.\nRecordings in progress stay hidden."
-                    else "No matching recordings", color = TextSecondary)
+                Text(if (query.isBlank()) "Aquí aparecerán tus grabaciones.\nLas que están en curso no se muestran."
+                    else "No hay grabaciones que coincidan", color = TextSecondary)
             }
         } else LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
             items(visible, key = { it.uri.toString() }) { recording ->
@@ -109,18 +109,18 @@ fun LibraryScreen(onBack: (() -> Unit)? = null) {
                                 style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         }
                         Box {
-                            IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Actions for ${recording.title}") }
+                            IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Acciones para ${recording.title}") }
                             DropdownMenu(menu, { menu = false }) {
-                                DropdownMenuItem(text = { Text("Play") }, onClick = { menu = false; selected = recording })
-                                DropdownMenuItem(text = { Text("Edit: trim, fades, loudness") }, enabled = !busy, onClick = {
+                                DropdownMenuItem(text = { Text("Reproducir") }, onClick = { menu = false; selected = recording })
+                                DropdownMenuItem(text = { Text("Editar: recortar, fundidos, volumen") }, enabled = !busy, onClick = {
                                     menu = false
                                     selected = selected?.takeUnless { it.uri == recording.uri }
                                     editing = recording
                                 })
-                                DropdownMenuItem(text = { Text("Share") }, onClick = { menu = false; share(recording) })
-                                DropdownMenuItem(text = { Text("Export a copy") }, enabled = !busy, onClick = { menu = false; exportTarget = recording; export.launch(recording.displayName) })
-                                DropdownMenuItem(text = { Text("Rename") }, enabled = !busy, onClick = { menu = false; rename = recording; renameText = recording.title })
-                                DropdownMenuItem(text = { Text("Delete", color = AccentRed) }, enabled = !busy, onClick = { menu = false; delete = recording })
+                                DropdownMenuItem(text = { Text("Compartir") }, onClick = { menu = false; share(recording) })
+                                DropdownMenuItem(text = { Text("Exportar una copia") }, enabled = !busy, onClick = { menu = false; exportTarget = recording; export.launch(recording.displayName) })
+                                DropdownMenuItem(text = { Text("Renombrar") }, enabled = !busy, onClick = { menu = false; rename = recording; renameText = recording.title })
+                                DropdownMenuItem(text = { Text("Borrar", color = AccentRed) }, enabled = !busy, onClick = { menu = false; delete = recording })
                             }
                         }
                     }
@@ -130,8 +130,8 @@ fun LibraryScreen(onBack: (() -> Unit)? = null) {
         selected?.let { recording -> SetPlayer(recording, onClose = { selected = null }, onError = { error = it }) }
         SnackbarHost(snackbarHostState, Modifier.fillMaxWidth())
     }
-    rename?.let { recording -> AlertDialog(onDismissRequest = { if (!busy) rename = null }, title = { Text("Rename set") },
-        text = { OutlinedTextField(renameText, { renameText = it }, label = { Text("Recording name") }, singleLine = true) },
+    rename?.let { recording -> AlertDialog(onDismissRequest = { if (!busy) rename = null }, title = { Text("Renombrar set") },
+        text = { OutlinedTextField(renameText, { renameText = it }, label = { Text("Nombre de la grabación") }, singleLine = true) },
         confirmButton = { TextButton(enabled = !busy, onClick = {
             scope.launch {
                 busy = true
@@ -141,14 +141,14 @@ fun LibraryScreen(onBack: (() -> Unit)? = null) {
                     .onSuccess {
                         rename = null
                         refresh++
-                        snackbarHostState.showSnackbar("Renamed to \"$requestedName\"")
+                        snackbarHostState.showSnackbar("Renombrado a \"$requestedName\"")
                     }
-                    .onFailure { error = it.message ?: "Could not rename this recording. Try a different name." }
+                    .onFailure { error = it.message ?: "No se pudo renombrar. Prueba con otro nombre." }
                 busy = false
             }
-        }) { Text("Save") } }, dismissButton = { TextButton(onClick = { rename = null }, enabled = !busy) { Text("Cancel") } }) }
-    delete?.let { recording -> AlertDialog(onDismissRequest = { if (!busy) delete = null }, title = { Text("Delete this recording?") },
-        text = { Text("${recording.displayName}\nYou can undo this right after deleting. Older file-based recordings are removed permanently.") },
+        }) { Text("Guardar") } }, dismissButton = { TextButton(onClick = { rename = null }, enabled = !busy) { Text("Cancelar") } }) }
+    delete?.let { recording -> AlertDialog(onDismissRequest = { if (!busy) delete = null }, title = { Text("¿Borrar esta grabación?") },
+        text = { Text("${recording.displayName}\nPodrás deshacerlo justo después. Las grabaciones antiguas en archivo se borran para siempre.") },
         confirmButton = { TextButton(enabled = !busy, onClick = {
             val target = recording
             selected = selected?.takeUnless { it.uri == target.uri }
@@ -161,7 +161,7 @@ fun LibraryScreen(onBack: (() -> Unit)? = null) {
                     refresh++
                     if (undoable) {
                         val outcome = snackbarHostState.showSnackbar(
-                            message = "Moved to Trash", actionLabel = "Undo",
+                            message = "Movido a la papelera", actionLabel = "Deshacer",
                             duration = SnackbarDuration.Short
                         )
                         if (outcome == SnackbarResult.ActionPerformed) {
@@ -169,18 +169,18 @@ fun LibraryScreen(onBack: (() -> Unit)? = null) {
                         }
                         refresh++
                     } else {
-                        snackbarHostState.showSnackbar("Recording deleted")
+                        snackbarHostState.showSnackbar("Grabación borrada")
                     }
                 }.onFailure {
-                    error = "Could not delete \"${target.displayName}\": ${it.message ?: "the file is busy"}. Close other apps using it and try again."
+                    error = "No se pudo borrar \"${target.displayName}\": ${it.message ?: "el archivo está en uso"}. Cierra otras apps que lo usen e inténtalo de nuevo."
                     refresh++
                 }
             }
-        }) { Text("Delete", color = AccentRed) } }, dismissButton = { TextButton(onClick = { delete = null }, enabled = !busy) { Text("Keep") } }) }
+        }) { Text("Borrar", color = AccentRed) } }, dismissButton = { TextButton(onClick = { delete = null }, enabled = !busy) { Text("Conservar") } }) }
     editing?.let { recording ->
         SetEditorDialog(recording, onClose = { editing = null; refresh++ })
     }
-    error?.let { message -> AlertDialog(onDismissRequest = { error = null }, title = { Text("Could not complete action") },
+    error?.let { message -> AlertDialog(onDismissRequest = { error = null }, title = { Text("No se pudo completar la acción") },
         text = { Text(message) }, confirmButton = { TextButton(onClick = { error = null }) { Text("OK") } }) }
 }
 
@@ -195,8 +195,8 @@ private fun SetPlayer(recording: LibraryRecording, onClose: () -> Unit, onError:
     DisposableEffect(player) {
         player.setOnPreparedListener { ready = true; duration = it.duration.toLong(); it.start(); playing = true }
         player.setOnCompletionListener { playing = false; position = duration }
-        player.setOnErrorListener { _, _, _ -> playing = false; ready = false; onError("This recording could not be played"); true }
-        runCatching { player.setDataSource(context, recording.uri); player.prepareAsync() }.onFailure { onError("Could not open recording") }
+        player.setOnErrorListener { _, _, _ -> playing = false; ready = false; onError("No se pudo reproducir esta grabación"); true }
+        runCatching { player.setDataSource(context, recording.uri); player.prepareAsync() }.onFailure { onError("No se pudo abrir la grabación") }
         onDispose { player.release() }
     }
     LaunchedEffect(player, playing) { while (playing) { position = runCatching { player.currentPosition.toLong() }.getOrDefault(position); delay(200) } }
@@ -204,10 +204,10 @@ private fun SetPlayer(recording: LibraryRecording, onClose: () -> Unit, onError:
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(enabled = ready, onClick = { if (playing) player.pause() else player.start(); playing = !playing }) {
-                    Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) "Pause playback" else "Play recording")
+                    Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) "Pausar reproducción" else "Reproducir grabación")
                 }
                 Text(recording.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Close player") }
+                IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Cerrar reproductor") }
             }
             Slider(position.toFloat().coerceIn(0f, duration.coerceAtLeast(1).toFloat()),
                 { position = it.toLong(); player.seekTo(it.toInt()) }, enabled = ready,

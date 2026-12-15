@@ -18,14 +18,14 @@ class YouTubeBroadcastCoordinator {
                 YouTubeStreamEndAction.KEEP_PLANNED -> {
                     stopLifecycleJobs()
                     _youtubeBroadcastState.value = _youtubeBroadcastState.value.copy(
-                        status = YouTubeBroadcastStatus.PLANNED, message = "Broadcast kept ready. Fix the input/camera issue and retry.")
+                        status = YouTubeBroadcastStatus.PLANNED, message = "La emisión sigue preparada. Arregla el problema de entrada o cámara e inténtalo de nuevo.")
                 }
                 YouTubeStreamEndAction.KEEP_INTERRUPTED -> {
                     stopLifecycleJobs()
                     _youtubeBroadcastState.value = _youtubeBroadcastState.value.copy(
                         status = YouTubeBroadcastStatus.INTERRUPTED,
-                        message = "Stream dropped: ${state.message}. The broadcast stays open, so viewers keep " +
-                            "the same link. Resume to continue, or end the broadcast.",
+                        message = "Se cortó la emisión: ${state.message}. La emisión sigue abierta y los espectadores mantienen " +
+                            "el mismo enlace. Reanuda para seguir o termina la emisión.",
                         viewerCount = null
                     )
                 }
@@ -68,7 +68,7 @@ class YouTubeBroadcastCoordinator {
             _streamSetupState.value = StreamSetupState(
                 LivePlatform.YOUTUBE,
                 StreamSetupStatus.CONNECTING,
-                "Creating YouTube broadcast"
+                "Creando emisión de YouTube"
             )
             try {
                 youtubeLifecycleJob?.cancel()
@@ -80,14 +80,14 @@ class YouTubeBroadcastCoordinator {
                 youtubeLiveSession = prepared.session
                 _youtubeBroadcastState.value = YouTubeBroadcastState(
                     status = YouTubeBroadcastStatus.PLANNED,
-                    message = "Broadcast planned. Start streaming to go live.",
+                    message = "Emisión preparada. Empieza a emitir para salir en directo.",
                     watchUrl = prepared.session.watchUrl,
                     studioUrl = prepared.session.studioUrl
                 )
                 _streamSetupState.value = StreamSetupState(
                     LivePlatform.YOUTUBE,
                     StreamSetupStatus.READY,
-                    "YouTube broadcast ready",
+                    "Emisión de YouTube lista",
                     credentials = prepared.credentials
                 )
             } catch (cancelled: CancellationException) {
@@ -96,7 +96,7 @@ class YouTubeBroadcastCoordinator {
                 _streamSetupState.value = StreamSetupState(
                     LivePlatform.YOUTUBE,
                     StreamSetupStatus.ERROR,
-                    error.message ?: "YouTube setup failed"
+                    error.message ?: "Falló la configuración de YouTube"
                 )
             }
         }
@@ -108,7 +108,7 @@ class YouTubeBroadcastCoordinator {
         youtubeLifecycleJob = scope.launch {
             _youtubeBroadcastState.value = YouTubeBroadcastState(
                 YouTubeBroadcastStatus.WAITING_FOR_INGEST,
-                "Connecting RTMP feed to YouTube",
+                "Conectando la señal RTMP con YouTube",
                 session.watchUrl,
                 session.studioUrl
             )
@@ -119,19 +119,19 @@ class YouTubeBroadcastCoordinator {
                             (state.status == LiveStreamStatus.LIVE ||
                                 state.status == LiveStreamStatus.ERROR)
                     }
-                } ?: throw IOException("YouTube RTMP connection timed out")
+                } ?: throw IOException("Se agotó el tiempo de conexión RTMP con YouTube")
                 if (rtmpState.status != LiveStreamStatus.LIVE) {
                     throw IOException(rtmpState.message)
                 }
                 _youtubeBroadcastState.value = _youtubeBroadcastState.value.copy(
                     status = YouTubeBroadcastStatus.STARTING,
-                    message = "YouTube detected RTMP. Starting broadcast..."
+                    message = "YouTube detectó la señal. Iniciando emisión..."
                 )
                 youtubeTransitionRequested = true
                 StreamingSetupRepository.startYouTubeBroadcast(session)
                 _youtubeBroadcastState.value = _youtubeBroadcastState.value.copy(
                     status = YouTubeBroadcastStatus.LIVE,
-                    message = "Broadcast is live and ready to share"
+                    message = "La emisión está en directo y lista para compartir"
                 )
                 startStatsPolling(session)
             } catch (cancelled: CancellationException) {
@@ -139,7 +139,7 @@ class YouTubeBroadcastCoordinator {
             } catch (error: Exception) {
                 _youtubeBroadcastState.value = _youtubeBroadcastState.value.copy(
                     status = YouTubeBroadcastStatus.ERROR,
-                    message = error.message ?: "YouTube could not start the broadcast"
+                    message = error.message ?: "YouTube no pudo iniciar la emisión"
                 )
             }
         }
@@ -156,20 +156,20 @@ class YouTubeBroadcastCoordinator {
         youtubeCompletionJob = scope.launch {
             _youtubeBroadcastState.value = _youtubeBroadcastState.value.copy(
                 status = YouTubeBroadcastStatus.COMPLETING,
-                message = "Finishing YouTube broadcast..."
+                message = "Terminando la emisión de YouTube..."
             )
             try {
                 when (StreamingSetupRepository.finishYouTubeBroadcast(session)) {
                     YouTubeFinishResult.COMPLETED -> {
                         _youtubeBroadcastState.value = _youtubeBroadcastState.value.copy(
                             status = YouTubeBroadcastStatus.COMPLETE,
-                            message = "YouTube broadcast finished"
+                            message = "Emisión de YouTube terminada"
                         )
                     }
                     YouTubeFinishResult.DELETED -> {
                         _youtubeBroadcastState.value = YouTubeBroadcastState(
                             status = YouTubeBroadcastStatus.COMPLETE,
-                            message = "Unused planned broadcast removed"
+                            message = "Se eliminó la emisión preparada sin usar"
                         )
                     }
                 }
@@ -178,7 +178,7 @@ class YouTubeBroadcastCoordinator {
             } catch (error: Exception) {
                 _youtubeBroadcastState.value = _youtubeBroadcastState.value.copy(
                     status = YouTubeBroadcastStatus.ERROR,
-                    message = error.message ?: "YouTube broadcast could not be finalized"
+                    message = error.message ?: "No se pudo cerrar la emisión de YouTube"
                 )
             }
         }
@@ -190,7 +190,7 @@ class YouTubeBroadcastCoordinator {
 
     /**
      * Cleans up a prepared-but-never-used broadcast (e.g. the user switched platform after
-     * "Broadcast planned"): finishing the session deletes the planned event so it does not
+     * "Emisión preparada"): finishing the session deletes the planned event so it does not
      * linger on the channel. Never touches an in-progress or live broadcast.
      */
     fun abandonPlannedBroadcast() {

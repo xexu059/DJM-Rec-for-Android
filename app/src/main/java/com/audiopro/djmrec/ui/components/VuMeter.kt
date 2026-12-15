@@ -108,8 +108,8 @@ private fun HorizontalChannelMeter(label: String, level: ChannelLevel) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
-            contentDescription = "$label input, peak ${heldPeak.toInt()} dBFS" +
-                if (clipLatched) ", clipping" else ""
+            contentDescription = "Entrada $label, pico ${heldPeak.toInt()} dBFS" +
+                if (clipLatched) ", saturando" else ""
         }
     ) {
         // Channel label

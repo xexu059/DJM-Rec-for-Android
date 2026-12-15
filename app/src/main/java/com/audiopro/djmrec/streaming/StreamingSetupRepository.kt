@@ -36,7 +36,7 @@ object StreamingSetupRepository {
         title: String,
         privacy: YouTubePrivacy
     ): PreparedYouTubeLive = withContext(Dispatchers.IO) {
-        require(title.isNotBlank()) { "YouTube title is required" }
+        require(title.isNotBlank()) { "El título de YouTube es obligatorio" }
         val headers = mapOf("Authorization" to "Bearer $accessToken")
         val scheduledStart = Instant.now().plus(1, ChronoUnit.MINUTES).toString()
         var broadcastId = ""
@@ -65,7 +65,7 @@ object StreamingSetupRepository {
             )
             requireSuccess(broadcast, "YouTube broadcast creation")
             broadcastId = broadcast.json.optString("id")
-            if (broadcastId.isBlank()) throw IOException("YouTube did not return a broadcast ID")
+            if (broadcastId.isBlank()) throw IOException("YouTube no devolvió un ID de emisión")
 
             val streamBody = JSONObject()
                 .put("snippet", JSONObject().put("title", "DJM REC - ${title.trim()}"))
@@ -88,7 +88,7 @@ object StreamingSetupRepository {
                 ?: ingestion?.optString("ingestionAddress").orEmpty()
             val key = ingestion?.optString("streamName").orEmpty()
             if (streamId.isBlank() || server.isBlank() || key.isBlank()) {
-                throw IOException("YouTube returned incomplete ingestion settings")
+                throw IOException("YouTube devolvió datos de conexión incompletos")
             }
 
             val bind = requestJson(
@@ -140,13 +140,13 @@ object StreamingSetupRepository {
             )
             requireSuccess(stream, "YouTube ingest status")
             val status = stream.json.getJSONArray("items").optJSONObject(0)?.optJSONObject("status")
-                ?: throw IOException("YouTube stream no longer exists")
+                ?: throw IOException("La emisión de YouTube ya no existe")
             when (status.optString("streamStatus")) {
                 "active" -> break
                 "error" -> throw IOException(youtubeHealthError(status))
             }
             if (SystemClock.elapsedRealtime() >= ingestDeadline) {
-                throw IOException("YouTube did not detect the RTMP feed within 90 seconds")
+                throw IOException("YouTube no detectó la señal RTMP en 90 segundos")
             }
             delay(YOUTUBE_POLL_INTERVAL_MS)
         }
@@ -169,7 +169,7 @@ object StreamingSetupRepository {
         val transitionDeadline = SystemClock.elapsedRealtime() + YOUTUBE_TRANSITION_TIMEOUT_MS
         while (youtubeBroadcastStatus(session) != "live") {
             if (SystemClock.elapsedRealtime() >= transitionDeadline) {
-                throw IOException("YouTube broadcast did not become live within 60 seconds")
+                throw IOException("La emisión de YouTube no empezó en 60 segundos")
             }
             delay(YOUTUBE_POLL_INTERVAL_MS)
         }
@@ -251,7 +251,7 @@ object StreamingSetupRepository {
         return response.json.getJSONArray("items").optJSONObject(0)
             ?.optJSONObject("status")?.optString("lifeCycleStatus")
             ?.takeIf(String::isNotBlank)
-            ?: throw IOException("YouTube broadcast no longer exists")
+            ?: throw IOException("La emisión de YouTube ya no existe")
     }
 
     private fun youtubeHeaders(session: YouTubeLiveSession): Map<String, String> =
@@ -282,8 +282,8 @@ object StreamingSetupRepository {
                 array.optJSONObject(index)?.optString("description")?.takeIf(String::isNotBlank)
             }.joinToString("; ")
         }.orEmpty()
-        return if (details.isBlank()) "YouTube rejected the incoming RTMP feed"
-        else "YouTube rejected the incoming RTMP feed: $details"
+        return if (details.isBlank()) "YouTube rechazó la señal RTMP"
+        else "YouTube rechazó la señal RTMP: $details"
     }
 
     private fun youtubeErrorReason(response: JsonResponse): String =
@@ -331,8 +331,8 @@ object StreamingSetupRepository {
         val providerMessage = response.json.optJSONObject("error")?.optString("message")
             ?.takeIf(String::isNotBlank)
             ?: response.json.optString("message").takeIf(String::isNotBlank)
-        return IOException(providerMessage?.let { "$operation failed: $it" }
-            ?: "$operation failed (HTTP ${response.code})")
+        return IOException(providerMessage?.let { "Falló $operation: $it" }
+            ?: "Falló $operation (HTTP ${response.code})")
     }
 
     private fun formBody(vararg values: Pair<String, String>): String =

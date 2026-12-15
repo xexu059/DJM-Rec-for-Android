@@ -81,15 +81,15 @@ import kotlin.math.roundToLong
 
 /** Loudness targets offered by the editor, with where they fit. */
 private enum class LoudnessTarget(val lufs: Double?, val label: String, val hint: String) {
-    OFF(null, "Keep level", "The level stays as recorded."),
-    STREAMING(-14.0, "-14 LUFS", "Matches YouTube, Spotify, SoundCloud and Mixcloud playback."),
-    PODCAST(-16.0, "-16 LUFS", "A little quieter, with more headroom; suits Apple Music."),
-    LOUD(-11.0, "-11 LUFS", "Loud club-style master; the limiter holds peaks at -1 dBFS.")
+    OFF(null, "Mantener nivel", "El nivel queda como se grabó."),
+    STREAMING(-14.0, "-14 LUFS", "Igual que la reproducción de YouTube, Spotify, SoundCloud y Mixcloud."),
+    PODCAST(-16.0, "-16 LUFS", "Algo más bajo, con más margen; va bien para Apple Music."),
+    LOUD(-11.0, "-11 LUFS", "Máster fuerte estilo club; el limitador frena los picos a -1 dBFS.")
 }
 
 /**
  * Post-set editor: trim, fades, loudness normalization and export to MP3/WAV/FLAC. Writes a
- * new "(edit)" file in Music/DJMRec; the original recording is never changed.
+ * new "(editado)" file in Music/DJMRec; the original recording is never changed.
  */
 @Composable
 fun SetEditorDialog(recording: LibraryRecording, onClose: () -> Unit) {
@@ -107,10 +107,10 @@ fun SetEditorDialog(recording: LibraryRecording, onClose: () -> Unit) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = close, enabled = state !is EditorState.Exporting) {
-                        Icon(Icons.Default.Close, "Close editor")
+                        Icon(Icons.Default.Close, "Cerrar editor")
                     }
                     Column(Modifier.weight(1f)) {
-                        Text("Edit set", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("Editar set", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(recording.displayName, style = MaterialTheme.typography.bodySmall, color = TextSecondary,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -118,7 +118,7 @@ fun SetEditorDialog(recording: LibraryRecording, onClose: () -> Unit) {
                 when (val current = state) {
                     is EditorState.Analyzing -> AnalyzingPane(current.progress)
                     is EditorState.Failed -> if (current.analysis == null) {
-                        MessagePane(current.message, action = "Close", onAction = close)
+                        MessagePane(current.message, action = "Cerrar", onAction = close)
                     } else {
                         EditorPane(current.analysis, state, onClose = close)
                     }
@@ -136,8 +136,8 @@ fun SetEditorDialog(recording: LibraryRecording, onClose: () -> Unit) {
 private fun AnalyzingPane(progress: Float) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("Reading your set", style = MaterialTheme.typography.titleMedium)
-        Text("Measuring loudness and drawing the waveform. Long sets take a minute.",
+        Text("Leyendo tu set", style = MaterialTheme.typography.titleMedium)
+        Text("Midiendo el volumen y dibujando la forma de onda. Los sets largos tardan un minuto.",
             style = MaterialTheme.typography.bodySmall, color = TextSecondary)
         LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(top = 16.dp))
         Text("${(progress * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = TextSecondary,
@@ -185,7 +185,7 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            EditorSection("Trim") {
+            EditorSection("Recortar") {
                 OverviewWaveform(analysis, trimStart / duration, trimEnd / duration,
                     fadeIn / duration, fadeOut / duration)
                 RangeSlider(
@@ -196,35 +196,35 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
                     },
                     valueRange = 0f..duration,
                     enabled = !exporting,
-                    modifier = Modifier.semantics { contentDescription = "Start and end of the kept part" }
+                    modifier = Modifier.semantics { contentDescription = "Inicio y final de la parte que se conserva" }
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TimeLabel("Start", trimStart.roundToLong())
-                    TimeLabel("Length", keptMillis)
-                    TimeLabel("End", trimEnd.roundToLong())
+                    TimeLabel("Inicio", trimStart.roundToLong())
+                    TimeLabel("Duración", keptMillis)
+                    TimeLabel("Final", trimEnd.roundToLong())
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PreviewButton("Listen at start", preview.playingFrom == PreviewFrom.START, Modifier.weight(1f)) {
+                    PreviewButton("Escuchar el inicio", preview.playingFrom == PreviewFrom.START, Modifier.weight(1f)) {
                         preview.toggle(PreviewFrom.START, trimStart.roundToLong(), trimStart.roundToLong() + PREVIEW_MILLIS)
                     }
-                    PreviewButton("Listen at end", preview.playingFrom == PreviewFrom.END, Modifier.weight(1f)) {
+                    PreviewButton("Escuchar el final", preview.playingFrom == PreviewFrom.END, Modifier.weight(1f)) {
                         val end = trimEnd.roundToLong()
                         preview.toggle(PreviewFrom.END, max(trimStart.roundToLong(), end - PREVIEW_MILLIS), end)
                     }
                 }
-                Text("Previews play the original; fades and level apply to the export.",
+                Text("Las escuchas suenan como el original; fundidos y nivel se aplican al exportar.",
                     style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             }
-            EditorSection("Fades") {
+            EditorSection("Fundidos") {
                 val maxFadeIn = min(10_000f, keptMillis / 2f)
                 val maxFadeOut = min(30_000f, keptMillis / 2f)
-                SliderRow("Fade in", fadeIn.coerceAtMost(maxFadeIn), 0f..maxFadeIn, !exporting) { fadeIn = it }
-                SliderRow("Fade out", fadeOut.coerceAtMost(maxFadeOut), 0f..maxFadeOut, !exporting) { fadeOut = it }
+                SliderRow("Fundido de entrada", fadeIn.coerceAtMost(maxFadeIn), 0f..maxFadeIn, !exporting) { fadeIn = it }
+                SliderRow("Fundido de salida", fadeOut.coerceAtMost(maxFadeOut), 0f..maxFadeOut, !exporting) { fadeOut = it }
             }
-            EditorSection("Loudness") {
+            EditorSection("Volumen") {
                 Text(
-                    measured?.let { String.format(Locale.US, "Selection: %.1f LUFS · peak %.1f dBFS", it, peakDb(analysis.samplePeak)) }
-                        ?: "Selection is silent",
+                    measured?.let { String.format(Locale.US, "Selección: %.1f LUFS · pico %.1f dBFS", it, peakDb(analysis.samplePeak)) }
+                        ?: "La selección está en silencio",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -235,11 +235,11 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
                 }
                 Text(target.hint, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                 if (target.lufs != null && measured != null) {
-                    Text(String.format(Locale.US, "Level change: %+.1f dB", gainDb),
+                    Text(String.format(Locale.US, "Cambio de nivel: %+.1f dB", gainDb),
                         style = MaterialTheme.typography.bodyMedium, color = AccentGreen)
                 }
             }
-            EditorSection("Save as") {
+            EditorSection("Guardar como") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(RecordingFormat.MP3 to "MP3 320 kbps", RecordingFormat.WAV to "WAV", RecordingFormat.FLAC to "FLAC")
                         .forEach { (option, label) ->
@@ -247,7 +247,7 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
                                 label = { Text(label) })
                         }
                 }
-                Text("${SetEditor.editedName(analysis.recording.title, format)} in Music/DJMRec. The original stays untouched.",
+                Text("${SetEditor.editedName(analysis.recording.title, format)} en Music/DJMRec. El original no se toca.",
                     style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             }
         }
@@ -255,16 +255,16 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (state) {
                     is EditorState.Exporting -> {
-                        Text("Exporting ${(state.progress * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
+                        Text("Exportando ${(state.progress * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
                         LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth())
                         OutlinedButton(onClick = SetEditor::cancel, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                            Text("Cancel export")
+                            Text("Cancelar exportación")
                         }
                     }
                     is EditorState.Exported -> {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Default.CheckCircle, null, tint = AccentGreen)
-                            Text("Saved ${state.displayName}", style = MaterialTheme.typography.bodyMedium,
+                            Text("Guardado ${state.displayName}", style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -274,13 +274,13 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
                                     putExtra(Intent.EXTRA_STREAM, state.uri)
                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 }
-                                runCatching { context.startActivity(Intent.createChooser(share, "Share edited set")) }
+                                runCatching { context.startActivity(Intent.createChooser(share, "Compartir set editado")) }
                             }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                                Icon(Icons.Default.Share, null); Text(" Share")
+                                Icon(Icons.Default.Share, null); Text(" Compartir")
                             }
-                            Button(onClick = onClose, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Done") }
+                            Button(onClick = onClose, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Hecho") }
                         }
-                        TextButton(onClick = SetEditor::backToEditing) { Text("Make another version") }
+                        TextButton(onClick = SetEditor::backToEditing) { Text("Hacer otra versión") }
                     }
                     else -> {
                         if (state is EditorState.Failed) {
@@ -290,7 +290,7 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
                             onClick = { preview.stop(); SetEditor.export(context, analysis, settings) },
                             enabled = keptMillis >= 1000,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                        ) { Text("Export ${format.name}") }
+                        ) { Text("Exportar ${format.name}") }
                     }
                 }
             }
@@ -322,12 +322,12 @@ private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRan
     Column {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, style = MaterialTheme.typography.bodyMedium)
-            Text(if (value < 50f) "Off" else String.format(Locale.US, "%.1f s", value / 1000f),
+            Text(if (value < 50f) "No" else String.format(Locale.US, "%.1f s", value / 1000f),
                 style = MaterialTheme.typography.labelLarge, fontFamily = FontFamily.Monospace)
         }
         Slider(value, onChange, enabled = enabled && range.endInclusive > 0f,
             valueRange = 0f..max(range.endInclusive, 1f),
-            modifier = Modifier.semantics { contentDescription = "$label length" })
+            modifier = Modifier.semantics { contentDescription = "Duración de $label" })
     }
 }
 
@@ -335,7 +335,7 @@ private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRan
 private fun PreviewButton(label: String, playing: Boolean, modifier: Modifier, onClick: () -> Unit) {
     OutlinedButton(onClick = onClick, modifier = modifier.heightIn(min = 48.dp)) {
         Icon(if (playing) Icons.Default.Stop else Icons.Default.PlayArrow, null, Modifier.size(18.dp))
-        Text(if (playing) " Stop" else " $label", maxLines = 1)
+        Text(if (playing) " Parar" else " $label", maxLines = 1)
     }
 }
 
@@ -350,7 +350,7 @@ private fun OverviewWaveform(analysis: EditorAnalysis, start: Float, end: Float,
     Canvas(
         Modifier.fillMaxWidth().height(96.dp)
             .background(BackgroundDark, RoundedCornerShape(12.dp))
-            .semantics { contentDescription = "Waveform overview of the set" }
+            .semantics { contentDescription = "Forma de onda del set" }
     ) {
         val slot = size.width / bars.size
         val barWidth = max(1f, slot * 0.7f)

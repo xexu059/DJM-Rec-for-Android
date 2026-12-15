@@ -59,7 +59,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
             installRequest = update
         } else if (update != null) {
             updateError = true
-            updateStatus = "Install permission was not granted."
+            updateStatus = "No se concedió el permiso de instalación."
         }
     }
 
@@ -67,19 +67,19 @@ fun SettingsScreen(viewModel: MainViewModel) {
         val update = installRequest ?: return@LaunchedEffect
         updateBusy = true
         updateError = false
-        updateStatus = "Downloading DJM REC ${update.version}..."
+        updateStatus = "Descargando DJM REC ${update.version}..."
         runCatching { UpdateInstaller.download(context.applicationContext, update) }
             .onSuccess { apk ->
-                updateStatus = "Download verified. Opening Android installer..."
+                updateStatus = "Descarga verificada. Abriendo el instalador de Android..."
                 runCatching { UpdateInstaller.install(context, apk) }
                     .onFailure { error ->
                         updateError = true
-                        updateStatus = error.message ?: "Could not open Android installer"
+                        updateStatus = error.message ?: "No se pudo abrir el instalador de Android"
                     }
             }
             .onFailure { error ->
                 updateError = true
-                updateStatus = error.message ?: "Update download failed"
+                updateStatus = error.message ?: "Falló la descarga de la actualización"
             }
         updateBusy = false
         installRequest = null
@@ -89,15 +89,15 @@ fun SettingsScreen(viewModel: MainViewModel) {
         scope.launch {
             updateBusy = true
             updateError = false
-            updateStatus = "Checking GitHub for updates..."
+            updateStatus = "Buscando actualizaciones en GitHub..."
             when (val result = UpdateChecker.checkNow(context.applicationContext)) {
                 is UpdateCheckResult.Available -> {
                     availableUpdate = result.update
-                    updateStatus = "DJM REC ${result.update.version} is available."
+                    updateStatus = "DJM REC ${result.update.version} está disponible."
                 }
                 UpdateCheckResult.Current -> {
                     availableUpdate = null
-                    updateStatus = "DJM REC is up to date."
+                    updateStatus = "DJM REC está actualizada."
                 }
                 is UpdateCheckResult.Failed -> {
                     updateError = true
@@ -113,7 +113,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
             installRequest = update
         } else {
             pendingPermissionUpdate = update
-            updateStatus = "Allow DJM REC to install updates, then return here."
+            updateStatus = "Permite que DJM REC instale actualizaciones y vuelve aquí."
             unknownSourcesPermission.launch(
                 Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -125,36 +125,36 @@ fun SettingsScreen(viewModel: MainViewModel) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("Capture", style = MaterialTheme.typography.titleLarge)
-        Text("Monitoring arms automatically after USB connection and permission. Recording starts only when you press Record.", color = TextSecondary)
-        PreferenceSwitch("Safety limiter", "Catches loud peaks at -1 dBFS instead of clipping them, so a hot mix or +12 dB gain stays clean in the recording and the livestream.", limiter, viewModel::setSafetyLimiter)
-        PreferenceSwitch("Pre-record buffer", "Keeps the last 15 seconds while the mixer is connected, so pressing Record late still captures the start of the mix.", preRecord, viewModel::setPreRecord)
+        Text("Captura", style = MaterialTheme.typography.titleLarge)
+        Text("La escucha se activa sola al conectar el USB y dar permiso. Solo se graba cuando pulsas Grabar.", color = TextSecondary)
+        PreferenceSwitch("Limitador de seguridad", "Frena los picos a -1 dBFS en vez de saturar, así una mezcla fuerte o +12 dB de ganancia suenan limpios en la grabación y en el directo.", limiter, viewModel::setSafetyLimiter)
+        PreferenceSwitch("Pregrabación", "Guarda los últimos 15 segundos con la mesa conectada, así aunque pulses Grabar tarde se guarda el inicio de la mezcla.", preRecord, viewModel::setPreRecord)
         SilenceAutoStopPreference(autoStopMinutes, viewModel::setSilenceAutoStopMinutes)
-        PreferenceSwitch("Trim leading silence", "Start the file at the first sound, keeping half a second of lead-in. Removes the few silent seconds before the mixer's audio arrives. Applies to the next recording.", trimSilence, viewModel::setTrimLeadingSilence)
-        PreferenceSwitch("Confirm stop", "Ask before stopping from the recorder. Notification Save & close always acts immediately.", confirm, viewModel::setConfirmStop)
+        PreferenceSwitch("Recortar silencio inicial", "Empieza el archivo en el primer sonido, con medio segundo antes. Quita los segundos en silencio antes de que llegue el audio. Se aplica a la siguiente grabación.", trimSilence, viewModel::setTrimLeadingSilence)
+        PreferenceSwitch("Confirmar al parar", "Pregunta antes de parar desde la grabadora. Guardar y cerrar en la notificación actúa al momento.", confirm, viewModel::setConfirmStop)
         Surface(shape = RoundedCornerShape(20.dp), tonalElevation = 1.dp) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { RecordingSetupControls(viewModel) }
         }
-        Text("Diagnostics & privacy", style = MaterialTheme.typography.titleLarge)
+        Text("Diagnóstico y privacidad", style = MaterialTheme.typography.titleLarge)
         PreferenceSwitch("Automatic diagnostics", "Send bounded mixer connection and recording-health events to Firebase Analytics, plus non-fatal errors and crashes to Crashlytics. No recorded audio or filenames. Enabled by default in production builds.",
             diagnostics, com.audiopro.djmrec.diagnostics.RemoteDiagnostics::setEnabled)
         Text(diagnosticsStatus, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-        Text("Display", style = MaterialTheme.typography.titleLarge)
-        PreferenceSwitch("Live waveform", "CDJ-style layered bands: blue = low, amber = mid, white = high.", waveform, viewModel::setWaveformEnabled)
-        PreferenceSwitch("Smooth waveform", "Scroll at the display frame rate. Turn off to reduce graphics work.", smooth, viewModel::setSmoothWaveform)
-        PreferenceSwitch("Keep recorder screen awake", "Recording always keeps the device awake; this also keeps the screen on while monitoring. Capture continues if the screen locks.", keepScreen, viewModel::setKeepScreenOn)
-        Text("Background recording", style = MaterialTheme.typography.titleLarge)
-        Text("Keep the persistent notification enabled. Allow background battery use in Android settings for long sets. Force-stop, reboot or disconnecting USB still ends capture.", color = TextSecondary)
+        Text("Pantalla", style = MaterialTheme.typography.titleLarge)
+        PreferenceSwitch("Forma de onda en directo", "Bandas al estilo CDJ: azul = graves, ámbar = medios, blanco = agudos.", waveform, viewModel::setWaveformEnabled)
+        PreferenceSwitch("Forma de onda suave", "Se desplaza a la frecuencia de la pantalla. Desactívalo para gastar menos gráficos.", smooth, viewModel::setSmoothWaveform)
+        PreferenceSwitch("Mantener la pantalla encendida", "Al grabar el móvil nunca se duerme; esto además deja la pantalla encendida mientras escuchas. La captura sigue si la pantalla se bloquea.", keepScreen, viewModel::setKeepScreenOn)
+        Text("Grabación en segundo plano", style = MaterialTheme.typography.titleLarge)
+        Text("Deja activada la notificación fija. Permite el uso de batería en segundo plano en los ajustes de Android para sets largos. Forzar detención, reiniciar o desconectar el USB terminan la captura.", color = TextSecondary)
         OutlinedButton(onClick = {
             context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
-        }, modifier = Modifier.fillMaxWidth()) { Text("Android app settings") }
-        Text("App updates", style = MaterialTheme.typography.titleLarge)
+        }, modifier = Modifier.fillMaxWidth()) { Text("Ajustes de la app en Android") }
+        Text("Actualizaciones", style = MaterialTheme.typography.titleLarge)
         Surface(shape = RoundedCornerShape(20.dp), tonalElevation = 1.dp) {
             Column(Modifier.fillMaxWidth().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("DJM REC", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Installed version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                    "Versión instalada ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
@@ -171,26 +171,26 @@ fun SettingsScreen(viewModel: MainViewModel) {
                     onClick = ::checkForUpdates,
                     enabled = !updateBusy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text(if (updateBusy) "Please wait" else "Check for updates") }
+                ) { Text(if (updateBusy) "Espera" else "Buscar actualizaciones") }
                 availableUpdate?.let { update ->
                     Button(
                         onClick = { requestInstall(update) },
                         enabled = !updateBusy,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) { Text("Download & install ${update.version}") }
+                    ) { Text("Descargar e instalar ${update.version}") }
                     Text(
-                        "Download is verified before Android asks you to confirm installation.",
+                        "La descarga se verifica antes de que Android pida confirmar la instalación.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
                 }
             }
         }
-        Text("Support DJM REC", style = MaterialTheme.typography.titleLarge)
+        Text("Apoya DJM REC", style = MaterialTheme.typography.titleLarge)
         Surface(shape = RoundedCornerShape(20.dp), tonalElevation = 1.dp) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    "DJM REC is free and made for DJs. If it saved your set, you can buy me a coffee.",
+                    "DJM REC es gratis y está hecha para DJs. Si te salvó un set, puedes invitar a un café al autor.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
@@ -202,7 +202,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 ) {
                     Icon(Icons.Filled.Coffee, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Buy me a coffee")
+                    Text("Invítale a un café")
                 }
             }
         }
@@ -214,15 +214,15 @@ fun SettingsScreen(viewModel: MainViewModel) {
 private fun SilenceAutoStopPreference(minutes: Int, onChange: (Int) -> Unit) {
     Surface(shape = RoundedCornerShape(20.dp), tonalElevation = 1.dp) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Auto-stop after silence", style = MaterialTheme.typography.titleSmall)
-            Text("Saves and stops a recording left running after the music ends, for example at the end of the night. A livestream keeps running.",
+            Text("Parada automática tras silencio", style = MaterialTheme.typography.titleSmall)
+            Text("Guarda y para una grabación que siga en marcha cuando acaba la música, por ejemplo al final de la noche. El directo sigue.",
                 style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(0, 5, 10, 20, 30).forEach { option ->
                     FilterChip(
                         selected = minutes == option,
                         onClick = { onChange(option) },
-                        label = { Text(if (option == 0) "Off" else "$option min") }
+                        label = { Text(if (option == 0) "No" else "$option min") }
                     )
                 }
             }

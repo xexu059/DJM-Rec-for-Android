@@ -36,7 +36,7 @@ fun FormatSelector(
         formats.forEach { format ->
             val detail = when (format) {
                 RecordingFormat.WAV -> "PCM"
-                RecordingFormat.FLAC -> "LOSSLESS"
+                RecordingFormat.FLAC -> "SIN PÉRDIDAS"
                 RecordingFormat.MP3 -> "320 KBPS"
             }
             val isSelected = selected == format

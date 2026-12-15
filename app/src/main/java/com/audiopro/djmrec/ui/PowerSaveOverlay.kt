@@ -111,9 +111,9 @@ fun PowerSaveOverlay(
             )
             Text(
                 when {
-                    saving -> "Saving..."
-                    recording -> "Recording live"
-                    else -> "Monitoring - not recording"
+                    saving -> "Guardando..."
+                    recording -> "Grabando"
+                    else -> "Escuchando - sin grabar"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary,
@@ -128,13 +128,13 @@ fun PowerSaveOverlay(
             OutlinedButton(
                 onClick = onClose,
                 modifier = Modifier.weight(1f).heightIn(min = 56.dp)
-            ) { Text("Close") }
+            ) { Text("Cerrar") }
             Button(
                 onClick = onStop,
                 enabled = recording && !saving,
                 modifier = Modifier.weight(1f).heightIn(min = 56.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = AccentRed)
-            ) { Text(if (saving) "Saving" else "Stop recording") }
+            ) { Text(if (saving) "Guardando" else "Parar grabación") }
         }
     }
 }

@@ -71,6 +71,10 @@ fun CameraLiveScreen(viewModel: MainViewModel) {
     val gain by viewModel.recordingGainDb.collectAsState()
     val saving by viewModel.saving.collectAsState()
     var confirmStop by rememberSaveable { mutableStateOf(false) }
+    // Phone video (not Instagram Story) opens as a preview; Rec starts each clip.
+    val instagramStory = viewModel.instagramStoryMode.value
+    val previewMode = live.localOnly && !instagramStory
+    val previewing = previewMode && !live.recordingVideo
     var settings by rememberSaveable { mutableStateOf(false) }
     var grid by rememberSaveable { mutableStateOf(false) }
     var awake by rememberSaveable { mutableStateOf(true) }
@@ -86,7 +90,7 @@ fun CameraLiveScreen(viewModel: MainViewModel) {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, "Watch my DJ set live: $url")
         }
-        runCatching { context.startActivity(Intent.createChooser(share, "Share broadcast")) }
+        runCatching { context.startActivity(Intent.createChooser(share, "Compartir emisión")) }
     }
 
     // True fullscreen camera while a set is running; an edge swipe still reveals system bars.
@@ -136,19 +140,25 @@ fun CameraLiveScreen(viewModel: MainViewModel) {
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(18.dp))
-                            Text("Exit", style = MaterialTheme.typography.labelMedium)
+                            Text("Salir", style = MaterialTheme.typography.labelMedium)
                         }
-                        LiveDot(live.status)
+                        LiveDot(if (previewing) LiveStreamStatus.IDLE else live.status)
                         Text(
                             when {
-                                live.status == LiveStreamStatus.LIVE && live.localOnly -> "REC · Phone"
-                                live.status == LiveStreamStatus.LIVE -> "LIVE · ${live.platform?.label.orEmpty()}"
+                                previewing && live.status == LiveStreamStatus.LIVE -> "VISTA PREVIA"
+                                live.status == LiveStreamStatus.LIVE && live.localOnly -> "REC · Móvil"
+                                live.status == LiveStreamStatus.LIVE -> "EN DIRECTO · ${live.platform?.label.orEmpty()}"
                                 else -> live.status.name.replace('_', ' ')
                             },
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
                         )
-                        Text(cameraTime(if (live.startedAtMillis > 0) now - live.startedAtMillis else 0),
+                        val since = when {
+                            previewing -> 0L
+                            previewMode -> live.videoStartedAtMillis
+                            else -> live.startedAtMillis
+                        }
+                        Text(cameraTime(if (since > 0) now - since else 0),
                             fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelMedium)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically,
@@ -158,7 +168,7 @@ fun CameraLiveScreen(viewModel: MainViewModel) {
                                 Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(Icons.Default.Visibility, "Watching now",
+                                    Icon(Icons.Default.Visibility, "Viéndolo ahora",
                                         modifier = Modifier.size(14.dp))
                                     Text(formatViewerCount(count), style = MaterialTheme.typography.labelMedium)
                                 }
@@ -166,20 +176,20 @@ fun CameraLiveScreen(viewModel: MainViewModel) {
                         }
                         youtube.watchUrl?.let { url ->
                             IconButton(onClick = { shareUrl(url) }) {
-                                Icon(Icons.Default.Share, "Share watch link")
+                                Icon(Icons.Default.Share, "Compartir enlace")
                             }
                         }
                     }
                 }
                 CameraAudioMeter(viewModel)
                 Text(when {
-                    live.overheated -> "Overheating: 15 fps and lower bitrate until the phone cools"
-                    live.localOnly -> live.videoMessage ?: "Saving video · part ${live.videoSegment}"
-                    live.status == LiveStreamStatus.RECONNECTING -> "Reconnecting — check network"
+                    live.overheated -> "Calentamiento: 15 fps y menos calidad hasta que el móvil se enfríe"
+                    live.localOnly -> live.videoMessage ?: "Guardando vídeo · parte ${live.videoSegment}"
+                    live.status == LiveStreamStatus.RECONNECTING -> "Reconectando — revisa la red"
                     live.platform == LivePlatform.YOUTUBE && youtube.status != YouTubeBroadcastStatus.LIVE -> youtube.message
                     youtube.healthIssues.isNotEmpty() -> youtube.healthIssues.first()
-                    live.audioFramesSent == 0L -> "Waiting for outgoing audio"
-                    else -> "AAC audio sent · peak ${live.audioPeakDb.roundToInt()} dBFS"
+                    live.audioFramesSent == 0L -> "Esperando audio de salida"
+                    else -> "Audio AAC enviado · pico ${live.audioPeakDb.roundToInt()} dBFS"
                 }, style = MaterialTheme.typography.labelMedium, maxLines = 1)
             }
         }
@@ -188,14 +198,14 @@ fun CameraLiveScreen(viewModel: MainViewModel) {
             shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(when (recording) {
+                    Text(if (previewing) "Vista previa · ajusta la imagen y pulsa Grabar" else when (recording) {
                         is RecordingState.Recording -> "REC ${cameraTime(elapsed)}"
-                        is RecordingState.Paused -> "Recording paused · ${cameraTime(elapsed)}"
-                        else -> if (live.localOnly) "Video only · audio recording off" else "Streaming only · local recording off"
+                        is RecordingState.Paused -> "Grabación en pausa · ${cameraTime(elapsed)}"
+                        else -> if (live.localOnly) "Solo vídeo · grabación de audio apagada" else "Solo emisión · grabación en el móvil apagada"
                     }, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelLarge)
-                    Text("gain ${if (gain > 0) "+" else ""}$gain dB · " +
-                        if (live.localOnly) "part ${live.videoSegment}"
-                        else "${live.bitrateBitsPerSecond / 1000} kbps" + if (live.recordingVideo) " · saving video" else "",
+                    Text("ganancia ${if (gain > 0) "+" else ""}$gain dB · " +
+                        if (live.localOnly) "parte ${live.videoSegment}"
+                        else "${live.bitrateBitsPerSecond / 1000} kbps" + if (live.recordingVideo) " · guardando vídeo" else "",
                         style = MaterialTheme.typography.labelMedium)
                 }
                 if (live.usesCamera) CameraLightControls(live, viewModel)
@@ -203,7 +213,19 @@ fun CameraLiveScreen(viewModel: MainViewModel) {
                     verticalAlignment = Alignment.CenterVertically) {
                     val recordingActive =
                         recording is RecordingState.Recording || recording is RecordingState.Paused
-                    Button(
+                    if (previewMode) {
+                        // Starts/stops one video clip; the camera stays open in between.
+                        Button(
+                            onClick = {
+                                if (live.recordingVideo) viewModel.stopPreviewVideo() else viewModel.startPreviewVideo()
+                            },
+                            enabled = live.recordingVideo || !saving,
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentRed)
+                        ) {
+                            Icon(if (live.recordingVideo) Icons.Default.Stop else Icons.Default.FiberManualRecord, null)
+                            Text(if (live.recordingVideo) " Parar" else " Grabar")
+                        }
+                    } else Button(
                         onClick = {
                             if (recordingActive) viewModel.stopRecording() else viewModel.startRecording()
                         },
@@ -211,107 +233,119 @@ fun CameraLiveScreen(viewModel: MainViewModel) {
                         colors = ButtonDefaults.buttonColors(containerColor = AccentRed)
                     ) {
                         Icon(Icons.Default.FiberManualRecord, null)
-                        Text(if (recordingActive) " Stop" else " Rec")
+                        Text(if (recordingActive) " Parar" else " Grabar")
                     }
                     IconButton(onClick = viewModel::switchLiveCamera, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.Cameraswitch, "Switch camera")
+                        Icon(Icons.Default.Cameraswitch, "Cambiar cámara")
                     }
-                    val instagramStory = viewModel.instagramStoryMode.value
-                    Button(
+                    if (previewMode) {
+                        OutlinedButton(onClick = { confirmStop = true }) { Text("Cerrar") }
+                    } else Button(
                         onClick = { if (instagramStory) viewModel.stopInstagramStory() else confirmStop = true },
                         colors = ButtonDefaults.buttonColors(containerColor = AccentRed)
                     ) {
                         Icon(Icons.Default.Stop, null)
                         Text(when {
-                            instagramStory -> "Stop & share"
-                            live.localOnly -> "Stop video"
-                            else -> "End stream"
+                            instagramStory -> "Parar y compartir"
+                            live.localOnly -> "Parar vídeo"
+                            else -> "Terminar emisión"
                         })
                     }
                     IconButton(onClick = { settings = true }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.Settings, "Stream controls")
+                        Icon(Icons.Default.Settings, "Controles")
                     }
                 }
             }
         }
     }
-    if (confirmStop) AlertDialog(
+    if (confirmStop && previewMode) AlertDialog(
         onDismissRequest = { confirmStop = false },
-        title = { Text(if (live.localOnly) "Stop video recording?" else "End livestream?") },
-        text = { Text(if (live.localOnly) "The video is saved to Movies/DJMRec. Any audio recording continues."
-            else "Viewers will disconnect. Any local recording continues.") },
+        title = { Text("¿Cerrar la cámara?") },
+        text = { Text(if (live.recordingVideo) "El clip que se está grabando se guarda en Movies/DJMRec."
+            else "Ahora mismo no se está grabando nada.") },
+        confirmButton = { TextButton(onClick = {
+            confirmStop = false
+            if (live.recordingVideo) viewModel.stopPreviewVideo()
+            viewModel.stopLiveStream()
+        }) { Text("Cerrar") } },
+        dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("Seguir con la cámara") } }
+    ) else if (confirmStop) AlertDialog(
+        onDismissRequest = { confirmStop = false },
+        title = { Text(if (live.localOnly) "¿Parar la grabación de vídeo?" else "¿Terminar el directo?") },
+        text = { Text(if (live.localOnly) "El vídeo se guarda en Movies/DJMRec. La grabación de audio sigue."
+            else "Los espectadores se desconectarán. La grabación en el móvil sigue.") },
         confirmButton = { TextButton(onClick = { confirmStop = false; viewModel.stopLiveStream() }) {
-            Text(if (live.localOnly) "Stop video" else "End stream") } },
+            Text(if (live.localOnly) "Parar vídeo" else "Terminar emisión") } },
         dismissButton = { TextButton(onClick = { confirmStop = false }) {
-            Text(if (live.localOnly) "Keep recording" else "Keep streaming") } }
+            Text(if (live.localOnly) "Seguir grabando" else "Seguir emitiendo") } }
     )
     if (settings) ModalBottomSheet(onDismissRequest = { settings = false }) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Broadcast", style = MaterialTheme.typography.titleLarge)
-            Text("${live.platform?.label.orEmpty()} · ${if (live.status == LiveStreamStatus.LIVE) "Live now" else live.status.name.replace('_', ' ')}")
+            Text("Emisión", style = MaterialTheme.typography.titleLarge)
+            Text("${live.platform?.label.orEmpty()} · ${if (live.status == LiveStreamStatus.LIVE) "En directo" else live.status.name.replace('_', ' ')}")
             youtube.viewerCount?.let { count ->
-                Text("${formatViewerCount(count)} watching now", style = MaterialTheme.typography.titleMedium)
+                Text("${formatViewerCount(count)} viéndolo ahora", style = MaterialTheme.typography.titleMedium)
             }
             youtube.healthIssues.forEach { issue ->
                 Text(issue, style = MaterialTheme.typography.bodySmall, color = AccentAmber)
             }
             youtube.watchUrl?.let { url ->
                 OutlinedButton(onClick = { openUrl(url) }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Open watch page")
+                    Text("Abrir página de la emisión")
                 }
                 OutlinedButton(onClick = { shareUrl(url) }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Share watch link")
+                    Text("Compartir enlace")
                 }
             }
             youtube.studioUrl?.let { url ->
                 OutlinedButton(onClick = { openUrl(url) }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Open YouTube Studio")
+                    Text("Abrir YouTube Studio")
                 }
             }
             if (live.recordingVideo && !live.localOnly) {
-                Text("Saving video · part ${live.videoSegment}", style = MaterialTheme.typography.bodyMedium)
+                Text("Guardando vídeo · parte ${live.videoSegment}", style = MaterialTheme.typography.bodyMedium)
                 OutlinedButton(onClick = viewModel::stopVideoRecording, modifier = Modifier.fillMaxWidth()) {
-                    Text("Stop saving video")
+                    Text("Dejar de guardar vídeo")
                 }
             }
             live.videoMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AccentAmber) }
             HorizontalDivider()
-            Text("Camera", style = MaterialTheme.typography.titleLarge)
-            Text("Club lights and strobes make automatic exposure, focus and white balance pump. " +
-                "Point the camera at the booth, then lock them. Switching camera unlocks.",
+            Text("Cámara", style = MaterialTheme.typography.titleLarge)
+            Text("Las luces y los estroboscopios hacen que la exposición, el enfoque y el color automáticos cambien sin parar. " +
+                "Apunta a la cabina y bloquéalos. Cambiar de cámara los desbloquea.",
                 style = MaterialTheme.typography.bodySmall)
             val locks = live.cameraLocks
-            CameraLockRow("Lock exposure", locks.exposure, enabled = live.manualExposure == null) {
+            CameraLockRow("Bloquear exposición", locks.exposure, enabled = live.manualExposure == null) {
                 viewModel.setCameraLocks(locks.copy(exposure = it))
             }
             if (live.manualExposure != null) {
-                Text("Manual exposure is on: brightness is already fixed.", style = MaterialTheme.typography.bodySmall)
+                Text("La exposición manual está activa: el brillo ya está fijo.", style = MaterialTheme.typography.bodySmall)
             }
-            CameraLockRow("Lock focus", locks.focus) { viewModel.setCameraLocks(locks.copy(focus = it)) }
-            CameraLockRow("Background blur", live.backgroundBlur, enabled = live.backgroundBlurSupported) {
+            CameraLockRow("Bloquear enfoque", locks.focus) { viewModel.setCameraLocks(locks.copy(focus = it)) }
+            CameraLockRow("Desenfoque de fondo", live.backgroundBlur, enabled = live.backgroundBlurSupported) {
                 viewModel.setBackgroundBlur(it)
             }
             if (!live.backgroundBlurSupported) {
-                Text("Background blur: this phone's camera does not offer it to other apps at this resolution.",
+                Text("Desenfoque de fondo: la cámara de este móvil no lo ofrece a otras apps a esta resolución.",
                     style = MaterialTheme.typography.bodySmall)
             }
-            CameraLockRow("Lock white balance", locks.whiteBalance) { viewModel.setCameraLocks(locks.copy(whiteBalance = it)) }
+            CameraLockRow("Bloquear balance de blancos", locks.whiteBalance) { viewModel.setCameraLocks(locks.copy(whiteBalance = it)) }
             HorizontalDivider()
-            Text("Stream controls", style = MaterialTheme.typography.titleLarge)
-            Text("Meters, timers and guides appear only on your screen.")
+            Text("Controles", style = MaterialTheme.typography.titleLarge)
+            Text("Medidores, tiempos y guías solo aparecen en tu pantalla.")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Framing grid"); Switch(grid, { grid = it })
+                Text("Cuadrícula"); Switch(grid, { grid = it })
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Keep screen awake"); Switch(awake, { awake = it })
+                Text("Mantener pantalla encendida"); Switch(awake, { awake = it })
             }
-            Text("Mixer gain: ${if (gain > 0) "+" else ""}$gain dB")
+            Text("Ganancia de la mesa: ${if (gain > 0) "+" else ""}$gain dB")
             Slider(value = gain.toFloat(), onValueChange = { viewModel.setRecordingGainDb(it.roundToInt()) },
                 valueRange = 0f..12f, steps = 11,
                 enabled = recording is RecordingState.Monitoring && !saving)
-            Text(if (recording is RecordingState.Monitoring) "Gain changes the audio sent to viewers. Watch for clipping."
-                else "Gain is locked while recording or saving a set.", style = MaterialTheme.typography.bodySmall)
+            Text(if (recording is RecordingState.Monitoring) "La ganancia cambia el audio que se envía. Vigila que no sature."
+                else "La ganancia está bloqueada mientras se graba o guarda un set.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -339,7 +373,7 @@ private fun CameraLightControls(live: LiveStreamState, viewModel: MainViewModel)
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text("Light", style = MaterialTheme.typography.labelMedium)
+            Text("Luz", style = MaterialTheme.typography.labelMedium)
             FilterChip(
                 selected = manual == null && !locks.exposure,
                 onClick = {
@@ -354,7 +388,7 @@ private fun CameraLightControls(live: LiveStreamState, viewModel: MainViewModel)
                     if (manual != null) viewModel.setManualExposure(null)
                     viewModel.setCameraLocks(locks.copy(exposure = true))
                 },
-                label = { Text("Lock") }
+                label = { Text("Bloquear") }
             )
             FilterChip(
                 selected = manual != null,
@@ -365,14 +399,21 @@ private fun CameraLightControls(live: LiveStreamState, viewModel: MainViewModel)
             FilterChip(
                 selected = locks.whiteBalance,
                 onClick = { viewModel.setCameraLocks(locks.copy(whiteBalance = !locks.whiteBalance)) },
-                label = { Text("Lock colour") }
+                label = { Text("Bloquear color") }
             )
             FilterChip(
                 selected = live.backgroundBlur,
                 onClick = { viewModel.setBackgroundBlur(!live.backgroundBlur) },
                 enabled = live.backgroundBlurSupported,
-                label = { Text("Blur") }
+                label = { Text("Desenfoque") }
             )
+            FilterChip(
+                selected = live.stabilization,
+                onClick = { viewModel.setStabilization(!live.stabilization) },
+                enabled = live.stabilizationSupported,
+                label = { Text("Estabilizar") }
+            )
+            Text("${live.cameraFps} fps", style = MaterialTheme.typography.labelMedium)
         }
         if (manual != null && range != null) ManualExposureControls(manual, range, viewModel)
     }
@@ -384,7 +425,7 @@ private fun ManualExposureControls(manual: ManualExposure, range: ManualExposure
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text("Shutter", style = MaterialTheme.typography.labelMedium)
+        Text("Obturador", style = MaterialTheme.typography.labelMedium)
         range.shutterTimesNs.forEach { shutter ->
             FilterChip(
                 selected = shutter == manual.exposureTimeNs,
@@ -418,8 +459,8 @@ private fun ManualExposureControls(manual: ManualExposure, range: ManualExposure
             modifier = Modifier.weight(1f)
         )
     }
-    Text("1/50 or 1/100 stop flicker under lights on 50 Hz power (Europe); 1/60 or 1/120 on 60 Hz. " +
-        "Use ISO for brightness.", style = MaterialTheme.typography.bodySmall)
+    Text("1/50 o 1/100 evitan el parpadeo de las luces con corriente de 50 Hz (Europa); 1/60 o 1/120 con 60 Hz. " +
+        "Ajusta el brillo con el ISO.", style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable

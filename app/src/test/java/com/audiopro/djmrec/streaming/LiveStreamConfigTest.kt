@@ -89,15 +89,15 @@ class LiveStreamConfigTest {
     @Test
     fun mediaValidationReportsFailedPipelineStage() {
         assertEquals(
-            "No mixer PCM reached livestream encoder",
+            "No llegó audio de la mesa al codificador",
             mediaValidationFailure(LiveStreamState())
         )
         assertEquals(
-            "AAC encoder produced no stream packets",
+            "El codificador AAC no produjo paquetes",
             mediaValidationFailure(LiveStreamState(audioPcmBytes = 8_192))
         )
         assertEquals(
-            "Camera did not open",
+            "La cámara no se abrió",
             mediaValidationFailure(
                 LiveStreamState(
                     videoMode = LiveVideoMode.BACK_CAMERA,
@@ -107,7 +107,7 @@ class LiveStreamConfigTest {
             )
         )
         assertEquals(
-            "H.264 encoder produced no stream packets",
+            "El codificador H.264 no produjo paquetes",
             mediaValidationFailure(
                 LiveStreamState(audioPcmBytes = 8_192, audioFramesSent = 1)
             )
@@ -126,9 +126,9 @@ class LiveStreamConfigTest {
 
     @Test
     fun customQualityCarriesItsOwnSizeAndBitrate() {
-        val custom = LiveStreamQuality("custom", "Custom", 2560, 1440, 22_000_000, preset = false)
+        val custom = LiveStreamQuality("custom", "Personalizado", 2560, 1440, 22_000_000, preset = false)
         assertEquals(22_000_000, config(quality = custom).videoBitrate)
-        assertEquals("Custom \u00b7 1440p \u00b7 22 Mbps", custom.detail)
+        assertEquals("Personalizada \u00b7 1440p \u00b7 22 Mbps", custom.detail)
     }
 
     @Test

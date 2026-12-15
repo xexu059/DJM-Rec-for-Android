@@ -377,7 +377,7 @@ class RecordingService : LifecycleService() {
                     health.level == RecordingHealthLevel.LOW_STORAGE ->
                         requestSafetyStop(health.message, captureLost = false)
                     stalledUsbChecks >= MAX_STALLED_USB_CHECKS ->
-                        requestSafetyStop("USB audio stopped. Recording finalized safely.", captureLost = true)
+                        requestSafetyStop("El audio USB se detuvo. La grabación se cerró de forma segura.", captureLost = true)
                 }
             }
             monitorHandler.postDelayed(this, HEALTH_UPDATE_INTERVAL_MS)
@@ -406,8 +406,8 @@ class RecordingService : LifecycleService() {
             if (_state.value is RecordingState.Recording && !_saving.value) {
                 Log.i(TAG, "Stopping recording after $minutes minutes of silence")
                 stopSession(
-                    notice = "Stopped automatically after $minutes minutes of silence. " +
-                        "Trim the silent end in the editor."
+                    notice = "Parada automáticamente tras $minutes minutos de silencio. " +
+                        "Recorta el final en silencio con el editor."
                 )
             }
         }
@@ -421,7 +421,7 @@ class RecordingService : LifecycleService() {
     /**
      * Incremented by every teardown path (stop/close/detach) to invalidate a session open that
      * is still probing the device on [monitorHandler] -- without this, a slow open finishing
-     * after "Stop & close" would resurrect monitoring and its notification.
+     * after "Parar y cerrar" would resurrect monitoring and its notification.
      */
     @Volatile
     private var sessionOpenToken = 0
@@ -579,7 +579,7 @@ class RecordingService : LifecycleService() {
                 _state.value = RecordingState.Preparing
                 // Promote before native USB open/rate probing can block.
                 if (!startForegroundNotification()) {
-                    _state.value = RecordingState.Error("Android blocked the recording service -- open the app and try again")
+                    _state.value = RecordingState.Error("Android bloqueó el servicio de grabación: abre la app e inténtalo de nuevo")
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -636,7 +636,7 @@ class RecordingService : LifecycleService() {
                 }
                 _state.value = RecordingState.Preparing
                 if (!startForegroundNotification()) {
-                    _state.value = RecordingState.Error("Android blocked the recording service -- open the app and try again")
+                    _state.value = RecordingState.Error("Android bloqueó el servicio de grabación: abre la app e inténtalo de nuevo")
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -705,13 +705,13 @@ class RecordingService : LifecycleService() {
         val captureReady = _state.value is RecordingState.Monitoring ||
             _state.value is RecordingState.Recording || _state.value is RecordingState.Paused
         if (!captureReady || !AudioEngine.isStreamOpen()) {
-            liveStreamController.reject("Connect a mixer and wait for signal before going live", platform, videoMode)
+            liveStreamController.reject("Conecta una mesa y espera la señal antes de empezar", platform, videoMode)
             return
         }
         val usesCamera = videoMode != LiveVideoMode.ARTWORK
         if (usesCamera && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) !=
             PackageManager.PERMISSION_GRANTED) {
-            liveStreamController.reject("Camera permission is required for camera streaming", platform, videoMode)
+            liveStreamController.reject("Se necesita el permiso de cámara para usar la cámara", platform, videoMode)
             return
         }
         val config = LiveStreamConfig(
@@ -743,7 +743,7 @@ class RecordingService : LifecycleService() {
         cameraForegroundActive = usesCamera
         if (!startForegroundNotification()) {
             cameraForegroundActive = false
-            liveStreamController.reject("Android blocked camera streaming. Keep the app open and try again.", platform, videoMode)
+            liveStreamController.reject("Android bloqueó la cámara. Deja la app abierta e inténtalo de nuevo.", platform, videoMode)
             return
         }
         liveStreamController.start(config, currentSampleRate)
@@ -763,11 +763,16 @@ class RecordingService : LifecycleService() {
     /** Stops saving MP4 video; a phone-only session ends, a livestream keeps running. */
     fun stopLiveVideoRecording() = liveStreamController.stopVideoRecording()
 
+    /** Starts the video in a phone-only preview session. */
+    fun startLiveVideoRecording() = liveStreamController.startPreviewVideoRecording()
+
     fun setCameraLocks(locks: com.audiopro.djmrec.streaming.CameraLocks) = liveStreamController.setCameraLocks(locks)
 
     fun startManualExposure() = liveStreamController.startManualExposure()
 
     fun setBackgroundBlur(enabled: Boolean) = liveStreamController.setBackgroundBlur(enabled)
+
+    fun setStabilization(enabled: Boolean) = liveStreamController.setStabilization(enabled)
 
     /** MP4 segments published by the current (or last) phone video recording. */
     val liveSavedVideos get() = liveStreamController.savedVideos
@@ -801,7 +806,7 @@ class RecordingService : LifecycleService() {
                 val negotiatedRate = AudioEngine.open(audioManagerDeviceId, sampleRateHint, channelCount, bitDepth)
                 if (abandonStaleOpen(token)) return@post
                 if (negotiatedRate <= 0) {
-                    failPreparation("Failed to open exclusive audio stream")
+                    failPreparation("No se pudo abrir el audio en exclusiva")
                     return@post
                 }
                 updateRecordingFormat(negotiatedRate, bitDepth)
@@ -849,7 +854,7 @@ class RecordingService : LifecycleService() {
         currentOutputChannels = 2
 
         if (fd < 0 || interfaceNumber < 0 || endpointAddress < 0 || maxPacketSize <= 0) {
-            failPreparation("Invalid USB capture parameters")
+            failPreparation("Parámetros de captura USB no válidos")
             releaseIsoConnectionIfNeeded()
             return
         }
@@ -870,7 +875,7 @@ class RecordingService : LifecycleService() {
                     com.audiopro.djmrec.diagnostics.RemoteDiagnostics.health(
                         "ERROR: Failed to open USB isochronous capture", AudioEngine.getDiagnosticSummary()
                     )
-                    failPreparation("Failed to open USB isochronous capture")
+                    failPreparation("No se pudo abrir la captura de audio USB")
                     releaseIsoConnectionIfNeeded()
                     return@post
                 }
@@ -912,14 +917,14 @@ class RecordingService : LifecycleService() {
         if (!startForegroundNotification()) {
             AudioEngine.close()
             releaseIsoConnectionIfNeeded()
-            failPreparation("Android blocked the recording service -- open the app and try again")
+            failPreparation("Android bloqueó el servicio de grabación: abre la app e inténtalo de nuevo")
             stopSelf()
             return
         }
         _state.value = RecordingState.Monitoring
         _health.value = RecordingHealth(
             RecordingHealthLevel.GOOD,
-            "USB signal ready",
+            "Señal USB lista",
             RecordingOutputManager.freeBytes(),
             Long.MAX_VALUE
         )
@@ -961,8 +966,8 @@ class RecordingService : LifecycleService() {
         val requiredBytes = RecordingStoragePolicy.requiredStartBytes(bytesPerSecond + trackBytesPerSecond)
         if (freeBytes != Long.MAX_VALUE && freeBytes < requiredBytes) {
             failEncoding(
-                if (trackBytesPerSecond > 0) "Not enough free storage for the master and its tracks. Arm fewer tracks or free up space."
-                else "Not enough free storage. At least 256 MB is required."
+                if (trackBytesPerSecond > 0) "No hay espacio para el máster y sus pistas. Activa menos pistas o libera espacio."
+                else "No hay espacio suficiente. Se necesitan al menos 256 MB."
             )
             return
         }
@@ -971,7 +976,7 @@ class RecordingService : LifecycleService() {
         events.lastSaved.value = null
         val output = RecordingOutputManager.create(this, sessionId, format, 1)
         if (output == null) {
-            failEncoding("Failed to create recording in Music/DJMRec")
+            failEncoding("No se pudo crear la grabación en Music/DJMRec")
             return
         }
 
@@ -988,7 +993,7 @@ class RecordingService : LifecycleService() {
         }.isSuccess
         if (!journalStarted) {
             RecordingOutputManager.abandon(this, output)
-            failEncoding("Failed to create crash-recovery journal")
+            failEncoding("No se pudo crear el registro de recuperación")
             return
         }
         currentFormat = format
@@ -1011,7 +1016,7 @@ class RecordingService : LifecycleService() {
             AudioEngine.clearPendingCompanion()
             AudioEngine.clearPendingTracks()
             RecordingSessionStore.complete(this)
-            failEncoding("Failed to start ${format.name} encoder")
+            failEncoding("No se pudo iniciar el codificador ${format.name}")
             return
         }
         currentCompanion = companion
@@ -1029,14 +1034,14 @@ class RecordingService : LifecycleService() {
         if (!startForegroundNotification()) {
             AudioEngine.close()
             releaseIsoConnectionIfNeeded()
-            failPreparation("Android blocked the recording service -- open the app and try again")
+            failPreparation("Android bloqueó el servicio de grabación: abre la app e inténtalo de nuevo")
             stopSelf()
             return
         }
         _state.value = RecordingState.Recording
         _health.value = RecordingHealth(
             RecordingHealthLevel.GOOD,
-            "Recording healthy",
+            "Grabación correcta",
             freeBytes,
             RecordingStoragePolicy.remainingSeconds(freeBytes, bytesPerSecond + trackBytesPerSecond)
         )
@@ -1133,14 +1138,14 @@ class RecordingService : LifecycleService() {
         lastCheckpointRealtime = now
         val partBytes = AudioEngine.checkpointRecording()
         if (partBytes < 0) {
-            requestSafetyStop("Could not checkpoint recording. File finalized at last safe point.", captureLost = false)
+            requestSafetyStop("No se pudo guardar un punto de control. El archivo se cerró en el último punto seguro.", captureLost = false)
             return
         }
         val journalSaved = runCatching {
             RecordingSessionStore.checkpoint(this, AudioEngine.getElapsedMillis())
         }.isSuccess
         if (!journalSaved) {
-            requestSafetyStop("Could not save recovery checkpoint. Recording finalized safely.", captureLost = false)
+            requestSafetyStop("No se pudo guardar el punto de recuperación. La grabación se cerró de forma segura.", captureLost = false)
             return
         }
         if (currentFormat == RecordingFormat.WAV && RecordingStoragePolicy.shouldRollWav(partBytes)) {
@@ -1154,7 +1159,7 @@ class RecordingService : LifecycleService() {
         val nextIndex = currentPartIndex + 1
         val next = RecordingOutputManager.create(this, sessionId, RecordingFormat.WAV, nextIndex)
         if (next == null) {
-            requestSafetyStop("Could not create next WAV part. Recording finalized safely.", captureLost = false)
+            requestSafetyStop("No se pudo crear la siguiente parte WAV. La grabación se cerró de forma segura.", captureLost = false)
             return
         }
         // Track parts are swapped in by the same native roll, on the master's frame. A track
@@ -1177,7 +1182,7 @@ class RecordingService : LifecycleService() {
             RecordingOutputManager.abandon(this, next)
             nextTracks.values.forEach { RecordingOutputManager.abandon(this, it) }
             AudioEngine.clearPendingTracks()
-            requestSafetyStop("Could not continue WAV recording. Current part finalized safely.", captureLost = false)
+            requestSafetyStop("No se pudo continuar la grabación WAV. La parte actual se cerró de forma segura.", captureLost = false)
             return
         }
 
@@ -1201,9 +1206,9 @@ class RecordingService : LifecycleService() {
         currentPartIndex = nextIndex
         currentPartStartedElapsed = elapsed
         if (!partJournaled) {
-            requestSafetyStop("Could not journal next WAV part. Recording stopped safely.", captureLost = false)
+            requestSafetyStop("No se pudo registrar la siguiente parte WAV. La grabación se paró de forma segura.", captureLost = false)
         } else if (!previousFinalized) {
-            requestSafetyStop("Previous WAV part could not be published. Recording stopped safely.", captureLost = false)
+            requestSafetyStop("No se pudo publicar la parte WAV anterior. La grabación se paró de forma segura.", captureLost = false)
         }
     }
 
@@ -1325,7 +1330,7 @@ class RecordingService : LifecycleService() {
             val stop = result.getOrDefault(StopResult(0L, false, null, null))
             val (duration, complete, savedOutput, companionName) = stop
             if (!complete) {
-                stopSessionWithError("Recording stopped; publication failed. Recovery will retry on next launch.",
+                stopSessionWithError("Grabación parada, pero no se pudo publicar. Se reintentará al abrir la app.",
                     alreadyStopped = true, captureLost = false)
             } else {
                 savedOutput?.let {
@@ -1341,7 +1346,7 @@ class RecordingService : LifecycleService() {
                 isMonitoringOnly = true
                 _elapsedMillis.value = 0L
                 _awaitingAudio.value = false
-                _health.value = RecordingHealth(RecordingHealthLevel.GOOD, "Saved to Music/DJMRec", RecordingOutputManager.freeBytes(), Long.MAX_VALUE)
+                _health.value = RecordingHealth(RecordingHealthLevel.GOOD, "Guardado en Music/DJMRec", RecordingOutputManager.freeBytes(), Long.MAX_VALUE)
                 safetyStopPending = false
             }
             _saving.value = false
@@ -1411,7 +1416,7 @@ class RecordingService : LifecycleService() {
         val failedMask = AudioEngine.getTrackErrorMask()
         val failed = currentTrackOutputs.keys.filter { failedMask and (1 shl it) != 0 }.map { it + 1 }
         val notice = if (failed.isEmpty()) null
-            else "Track ${failed.joinToString(", ")} stopped early (storage error); the master and the other tracks are complete."
+            else "La pista ${failed.joinToString(", ")} se paró antes (error de almacenamiento); el máster y las demás pistas están completos."
         return count to notice
     }
 
@@ -1432,7 +1437,7 @@ class RecordingService : LifecycleService() {
         // A storage-side failure only ends the recording: the mixer audio is still healthy, so a
         // running livestream must not be taken off air with it.
         val keepCapture = !captureLost && _liveState.value.isActive && AudioEngine.isStreamOpen()
-        if (!keepCapture) stopLiveStream("Mixer audio stopped: $message")
+        if (!keepCapture) stopLiveStream("El audio de la mesa se detuvo: $message")
         val savedOutput = currentOutput
         val partStart = currentPartStartedElapsed
         val duration = if (alreadyStopped) AudioEngine.getElapsedMillis() else AudioEngine.stopRecording()
@@ -1448,7 +1453,7 @@ class RecordingService : LifecycleService() {
             _state.value = RecordingState.Monitoring
             _health.value = RecordingHealth(
                 RecordingHealthLevel.ERROR,
-                "$reason Livestream continues.",
+                "$reason El directo sigue.",
                 RecordingOutputManager.freeBytes(),
                 0
             )
@@ -1457,7 +1462,7 @@ class RecordingService : LifecycleService() {
                     savedOutput.uri,
                     savedOutput.displayName,
                     (duration - partStart).coerceAtLeast(0L),
-                    notice = "$reason The livestream is still running."
+                    notice = "$reason El directo sigue en marcha."
                 )
             }
             safetyStopPending = false
@@ -1487,19 +1492,19 @@ class RecordingService : LifecycleService() {
         if (_saving.value) { closeAfterSave = true; return }
         pendingRecordingFormat = null
         if (_state.value is RecordingState.Recording || _state.value is RecordingState.Paused) {
-            stopSessionWithError("USB mixer disconnected. Recording finalized safely.")
+            stopSessionWithError("Mesa USB desconectada. La grabación se cerró de forma segura.")
             return
         }
         sessionOpenToken++ // detach during Preparing: let the in-flight open clean up after itself
-        stopLiveStream("USB mixer disconnected")
+        stopLiveStream("Mesa USB desconectada")
         if (!sessionOpening) {
             AudioEngine.close()
             releaseIsoConnectionIfNeeded()
         }
         releaseWakeLock()
         resetMultitrackState()
-        _state.value = RecordingState.Error("USB mixer disconnected")
-        _health.value = RecordingHealth(RecordingHealthLevel.ERROR, "USB mixer disconnected")
+        _state.value = RecordingState.Error("Mesa USB desconectada")
+        _health.value = RecordingHealth(RecordingHealthLevel.ERROR, "Mesa USB desconectada")
         dismissNotification()
     }
 
@@ -1648,29 +1653,29 @@ class RecordingService : LifecycleService() {
             )
         }
         val title = when {
-            _saving.value -> "Saving your set..."
-            live.isActive && live.localOnly -> "Recording video"
-            live.isActive -> "Live on ${live.platform?.label ?: "RTMP"}"
+            _saving.value -> "Guardando tu set..."
+            live.isActive && live.localOnly -> "Grabando vídeo"
+            live.isActive -> "En directo en ${live.platform?.label ?: "RTMP"}"
             isPaused -> getString(R.string.notification_title_paused)
             isRecording -> getString(R.string.notification_title_recording, deviceLabel)
-            else -> "$deviceLabel connected"
+            else -> "$deviceLabel conectada"
         }
         val healthWarning = _health.value.takeIf {
             it.level == RecordingHealthLevel.LOW_BATTERY || it.level == RecordingHealthLevel.OVERHEATING
         }?.message
         val text = when {
             live.status == LiveStreamStatus.LIVE && live.localOnly ->
-                "Video part ${live.videoSegment}" + if (isRecording) " | REC $elapsed" else ""
+                "Parte de vídeo ${live.videoSegment}" + if (isRecording) " | REC $elapsed" else ""
             healthWarning != null -> healthWarning + if (isRecording) " | REC $elapsed" else ""
             live.status == LiveStreamStatus.LIVE -> {
                 val mbps = live.bitrateBitsPerSecond / 1_000_000f
-                String.format(Locale.US, "Streaming %.1f Mbps%s", mbps, if (isRecording) " | REC $elapsed" else "")
+                String.format(Locale.US, "Emitiendo %.1f Mbps%s", mbps, if (isRecording) " | REC $elapsed" else "")
             }
             live.isActive -> live.message
-            isRecording && !isPaused && _awaitingAudio.value -> "Waiting for audio: leading silence is trimmed"
+            isRecording && !isPaused && _awaitingAudio.value -> "Esperando audio: el silencio inicial se recorta"
             isRecording -> getString(R.string.notification_text_elapsed, elapsed) +
-                if (hasSignal && !isPaused) " | signal" else ""
-            else -> if (hasSignal) "USB signal ready" else "Waiting for mixer signal"
+                if (hasSignal && !isPaused) " | señal" else ""
+            else -> if (hasSignal) "Señal USB lista" else "Esperando señal de la mesa"
         }
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -1699,7 +1704,7 @@ class RecordingService : LifecycleService() {
             builder.addAction(
                 NotificationCompat.Action(
                     android.R.drawable.ic_menu_close_clear_cancel,
-                    "Stop live",
+                    "Parar directo",
                     servicePendingIntent(ACTION_STOP_LIVE)
                 )
             )

@@ -63,7 +63,7 @@ object UpdateChecker {
                 }
             },
             onFailure = { error ->
-                UpdateCheckResult.Failed(error.message ?: "Could not check for updates")
+                UpdateCheckResult.Failed(error.message ?: "No se pudieron buscar actualizaciones")
             }
         )
     }
@@ -86,7 +86,7 @@ object UpdateChecker {
         }
         return try {
             if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                throw IOException("Update check failed (HTTP ${connection.responseCode})")
+                throw IOException("Falló la búsqueda de actualizaciones (HTTP ${connection.responseCode})")
             }
             val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
             if (json.optBoolean("draft") || json.optBoolean("prerelease")) {
