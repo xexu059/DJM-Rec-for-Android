@@ -323,18 +323,18 @@ class LiveStreamController(context: Context) : ConnectChecker {
         val sessionId = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         _savedVideos.value = emptyList()
         val segments = SegmentedMp4RecordController(
-            VideoRecordingPolicy.SEGMENT_DURATION_US,
+            VideoRecordingPolicy.segmentDurationUs(config?.splitVideo == true),
             videoSegmentSink(sessionId)
         ) { index -> _state.update { if (it.recordingVideo) it.copy(videoSegment = index) else it } }
         return runCatching {
             candidate.setRecordController(segments)
             candidate.startRecord(VIDEO_RECORD_LABEL, RecordController.RecordTracks.ALL, recordListener)
             _state.update {
-                it.copy(recordingVideo = true, videoSegment = 1,
+                it.copy(recordingVideo = true, videoSegment = 1, videoSplit = config?.splitVideo == true,
                     videoStartedAtMillis = SystemClock.elapsedRealtime(), videoMessage = null)
             }
             scheduleStorageChecks()
-            Log.i(TAG, "Saving video: ${recordBitrate / 1000} kbps, ${VideoRecordingPolicy.SEGMENT_MINUTES} min segments")
+            Log.i(TAG, "Saving video: ${recordBitrate / 1000} kbps, split=${config?.splitVideo == true}")
             true
         }.getOrElse { error ->
             Log.e(TAG, "Could not start video recording", error)

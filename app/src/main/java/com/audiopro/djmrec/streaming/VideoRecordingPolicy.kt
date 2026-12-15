@@ -2,9 +2,18 @@ package com.audiopro.djmrec.streaming
 
 /** Bitrates, segment length and storage rules for MP4 video saved to the phone. */
 object VideoRecordingPolicy {
-    /** A killed app loses at most the MP4 segment being written, never the whole set. */
-    const val SEGMENT_MINUTES = 10
-    const val SEGMENT_DURATION_US = SEGMENT_MINUTES * 60L * 1_000_000L
+    /**
+     * Personal build: each recording is one complete MP4, from Record to Stop. Android's
+     * MPEG4Writer only caps files at 4 GB on FAT32 (it sizes the limit from the filesystem and
+     * writes 64-bit co64 offsets), so internal storage takes files of any length. Trade-off:
+     * MediaMuxer writes the MP4 index on close, so if the app is killed mid-take that video is
+     * lost (the audio set has its own crash recovery).
+     */
+    const val SPLIT_MINUTES = 10
+
+    /** Whole take in one file, or (when [split]) a new file every [SPLIT_MINUTES] minutes. */
+    fun segmentDurationUs(split: Boolean): Long =
+        if (split) SPLIT_MINUTES * 60L * 1_000_000L else Long.MAX_VALUE
     /** The file gets the full mixer quality even when the stream uses less. */
     const val AUDIO_BITRATE = 320_000
     /** Video stops below this, leaving the space to the lossless audio recording. */

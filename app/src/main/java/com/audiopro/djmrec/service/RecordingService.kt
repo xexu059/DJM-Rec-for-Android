@@ -1665,7 +1665,7 @@ class RecordingService : LifecycleService() {
         }?.message
         val text = when {
             live.status == LiveStreamStatus.LIVE && live.localOnly ->
-                "Parte de vídeo ${live.videoSegment}" + if (isRecording) " | REC $elapsed" else ""
+                "Grabando vídeo" + if (isRecording) " | REC $elapsed" else ""
             healthWarning != null -> healthWarning + if (isRecording) " | REC $elapsed" else ""
             live.status == LiveStreamStatus.LIVE -> {
                 val mbps = live.bitrateBitsPerSecond / 1_000_000f

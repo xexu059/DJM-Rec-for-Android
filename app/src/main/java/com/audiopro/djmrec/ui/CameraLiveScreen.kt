@@ -184,7 +184,11 @@ fun CameraLiveScreen(viewModel: MainViewModel) {
                 CameraAudioMeter(viewModel)
                 Text(when {
                     live.overheated -> "Calentamiento: 15 fps y menos calidad hasta que el móvil se enfríe"
-                    live.localOnly -> live.videoMessage ?: "Guardando vídeo · parte ${live.videoSegment}"
+                    live.localOnly -> live.videoMessage ?: when {
+                        !live.recordingVideo -> "Vista previa"
+                        live.videoSplit -> "Guardando vídeo · parte ${live.videoSegment}"
+                        else -> "Guardando vídeo"
+                    }
                     live.status == LiveStreamStatus.RECONNECTING -> "Reconectando — revisa la red"
                     live.platform == LivePlatform.YOUTUBE && youtube.status != YouTubeBroadcastStatus.LIVE -> youtube.message
                     youtube.healthIssues.isNotEmpty() -> youtube.healthIssues.first()
@@ -204,7 +208,7 @@ fun CameraLiveScreen(viewModel: MainViewModel) {
                         else -> if (live.localOnly) "Solo vídeo · grabación de audio apagada" else "Solo emisión · grabación en el móvil apagada"
                     }, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelLarge)
                     Text("ganancia ${if (gain > 0) "+" else ""}$gain dB · " +
-                        if (live.localOnly) "parte ${live.videoSegment}"
+                        if (live.localOnly) "${live.cameraFps} fps"
                         else "${live.bitrateBitsPerSecond / 1000} kbps" + if (live.recordingVideo) " · guardando vídeo" else "",
                         style = MaterialTheme.typography.labelMedium)
                 }
@@ -304,7 +308,7 @@ fun CameraLiveScreen(viewModel: MainViewModel) {
                 }
             }
             if (live.recordingVideo && !live.localOnly) {
-                Text("Guardando vídeo · parte ${live.videoSegment}", style = MaterialTheme.typography.bodyMedium)
+                Text(if (live.videoSplit) "Guardando vídeo · parte ${live.videoSegment}" else "Guardando vídeo", style = MaterialTheme.typography.bodyMedium)
                 OutlinedButton(onClick = viewModel::stopVideoRecording, modifier = Modifier.fillMaxWidth()) {
                     Text("Dejar de guardar vídeo")
                 }

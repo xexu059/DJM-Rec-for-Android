@@ -342,6 +342,7 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
     val pictureReady = videoMode != LiveVideoMode.ARTWORK || !artworkUri.isNullOrBlank()
     val streamQuality by viewModel.streamQuality.collectAsState()
     val phoneVideoFps by viewModel.phoneVideoFps.collectAsState()
+    val splitVideo by viewModel.splitVideo.collectAsState()
     val health by viewModel.recordingHealth.collectAsState()
     val device by viewModel.deviceState.collectAsState()
 
@@ -352,7 +353,8 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
         val config = LiveStreamConfig(platform, serverUrl, streamKey, videoMode, streamPortrait, artworkUri,
             quality = quality, recordVideo = videoWillSave, alsoRecordAudio = alsoRecordAudio,
             previewFirst = localOnly && videoMode != LiveVideoMode.ARTWORK,
-            fps = if (localOnly && videoMode != LiveVideoMode.ARTWORK) phoneVideoFps else 30)
+            fps = if (localOnly && videoMode != LiveVideoMode.ARTWORK) phoneVideoFps else 30,
+            splitVideo = splitVideo)
         localError = if (config.streams) runCatching { config.endpoint() }.exceptionOrNull()?.message else null
         if (localError != null) { step = 0; return }
         if (!pictureReady) { step = 1; return }
@@ -377,7 +379,7 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
                     else -> "Tu imagen y el audio de la mesa se están emitiendo. Puedes seguir grabando en el móvil."
                 })
                 if (liveState.recordingVideo) {
-                    Text("Guardando vídeo · parte ${liveState.videoSegment} · nueva parte cada ${VideoRecordingPolicy.SEGMENT_MINUTES} min",
+                    Text(if (liveState.videoSplit) "Guardando vídeo · parte ${liveState.videoSegment} · nueva parte cada ${VideoRecordingPolicy.SPLIT_MINUTES} min" else "Guardando vídeo en un solo archivo",
                         style = MaterialTheme.typography.bodyMedium, color = AccentGreen)
                 }
                 liveState.videoMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AccentAmber) }
@@ -502,9 +504,8 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
                                 StreamKeyField(streamKey, { streamKey = it; localError = null }, "Clave de emisión de Mixcloud", keyError != null, keyError)
                             }
                             LivePlatform.LOCAL -> {
-                                Text("No se emite nada. El vídeo de la cámara y el audio de la mesa se guardan en MP4 en " +
-                                    "Movies/DJMRec, en partes de ${VideoRecordingPolicy.SEGMENT_MINUTES} minutos, así un fallo " +
-                                    "solo puede afectar a la parte que se está grabando.")
+                                Text("No se emite nada. El vídeo de la cámara y el audio de la mesa se guardan en MP4 " +
+                                    "en Movies/DJMRec. Eliges vídeo completo o en partes en el paso de imagen.")
                             }
                             LivePlatform.CUSTOM -> {
                                 Text("Copia el servidor y la clave de emisión de tu servicio de streaming.")
@@ -599,6 +600,22 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
                             }
                             Text("60 fps se ve más fluido; con poca luz, 30 fps da una imagen más luminosa. " +
                                 "Si la cámara no puede grabar 60 fps a esta resolución, graba a 30.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (videoWillSave) {
+                            Text("Archivo de vídeo", style = MaterialTheme.typography.titleSmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(selected = !splitVideo, onClick = { viewModel.setSplitVideo(false) },
+                                    label = { Text("Vídeo completo") })
+                                FilterChip(selected = splitVideo, onClick = { viewModel.setSplitVideo(true) },
+                                    label = { Text("En partes de ${VideoRecordingPolicy.SPLIT_MINUTES} min") })
+                            }
+                            Text(if (splitVideo)
+                                "Un archivo nuevo cada ${VideoRecordingPolicy.SPLIT_MINUTES} minutos. Si la app se cierra de golpe, " +
+                                    "solo se pierde la parte que se estaba grabando."
+                            else
+                                "Un solo archivo de principio a fin. Si la app se cierra de golpe a mitad, ese vídeo se pierde " +
+                                    "(el audio del set tiene su propia recuperación).",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (localOnly && streamQuality == LiveStreamQuality.P2160) {

@@ -83,7 +83,9 @@ data class LiveStreamConfig(
      */
     val previewFirst: Boolean = false,
     /** Camera frame rate asked for; 60 falls back to 30 where the camera cannot deliver it. */
-    val fps: Int = 30
+    val fps: Int = 30,
+    /** Save video in parts of [VideoRecordingPolicy.SPLIT_MINUTES] instead of one whole file. */
+    val splitVideo: Boolean = false
 ) {
     /** Video bitrate follows the selected [quality] preset. */
     val videoBitrate: Int
@@ -137,6 +139,8 @@ data class LiveStreamState(
     val recordingVideo: Boolean = false,
     /** 1-based index of the MP4 segment being written. */
     val videoSegment: Int = 0,
+    /** The saved video is split into parts (otherwise one whole file). */
+    val videoSplit: Boolean = false,
     val videoStartedAtMillis: Long = 0,
     /** Storage/recording warning for the video file, shown next to the stream status. */
     val videoMessage: String? = null,

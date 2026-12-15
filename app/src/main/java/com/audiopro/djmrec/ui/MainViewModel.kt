@@ -162,6 +162,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Frame rate for phone video (30 or 60); 60 falls back to 30 where the camera cannot. */
     val phoneVideoFps = MutableStateFlow(prefs.getInt("phone_video_fps", 30))
 
+    /** Phone video saved as one whole file (default) or in 10-minute parts. */
+    val splitVideo = MutableStateFlow(prefs.getBoolean("split_video", false))
+
+    fun setSplitVideo(split: Boolean) {
+        prefs.edit().putBoolean("split_video", split).apply()
+        splitVideo.value = split
+    }
+
     fun setPhoneVideoFps(fps: Int) {
         val value = if (fps >= 60) 60 else 30
         prefs.edit().putInt("phone_video_fps", value).apply()
