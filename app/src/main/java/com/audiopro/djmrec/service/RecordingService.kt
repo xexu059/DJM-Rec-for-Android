@@ -765,6 +765,11 @@ class RecordingService : LifecycleService() {
 
     fun setCameraLocks(locks: com.audiopro.djmrec.streaming.CameraLocks) = liveStreamController.setCameraLocks(locks)
 
+    fun startManualExposure() = liveStreamController.startManualExposure()
+
+    fun setManualExposure(exposure: com.audiopro.djmrec.streaming.ManualExposure?) =
+        liveStreamController.setManualExposure(exposure)
+
     fun startSession(
         audioManagerDeviceId: Int,
         sampleRateHint: Int,

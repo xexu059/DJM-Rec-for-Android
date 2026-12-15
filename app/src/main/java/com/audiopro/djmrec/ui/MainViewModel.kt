@@ -925,6 +925,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         boundService?.setCameraLocks(locks)
     }
 
+    /** Manual exposure: fixed shutter + ISO so club lights cannot make the picture pump. */
+    fun startManualExposure() {
+        boundService?.startManualExposure()
+    }
+
+    /** Null returns the camera to automatic exposure. */
+    fun setManualExposure(exposure: com.audiopro.djmrec.streaming.ManualExposure?) {
+        boundService?.setManualExposure(exposure)
+    }
+
     /** Free space for the Go Live storage estimate; Long.MAX_VALUE when unknown. */
     fun freeStorageBytes(): Long = com.audiopro.djmrec.storage.RecordingOutputManager.freeBytes()
 

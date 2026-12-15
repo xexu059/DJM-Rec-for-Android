@@ -14,6 +14,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -45,6 +46,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.audiopro.djmrec.audio.RecordingState
 import com.audiopro.djmrec.streaming.LivePlatform
+import com.audiopro.djmrec.streaming.LiveStreamState
+import com.audiopro.djmrec.streaming.ManualExposure
+import com.audiopro.djmrec.streaming.ManualExposureRange
 import com.audiopro.djmrec.streaming.LiveStreamStatus
 import com.audiopro.djmrec.streaming.YouTubeBroadcastStatus
 import com.audiopro.djmrec.ui.components.StereoVuMeter
@@ -52,6 +56,8 @@ import com.audiopro.djmrec.ui.theme.AccentAmber
 import com.audiopro.djmrec.ui.theme.AccentRed
 import com.audiopro.djmrec.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.delay
+import kotlin.math.ln
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** These Compose overlays are local UI siblings of the camera surface, never encoder filters. */
@@ -192,6 +198,7 @@ fun CameraLiveScreen(viewModel: MainViewModel) {
                         else "${live.bitrateBitsPerSecond / 1000} kbps" + if (live.recordingVideo) " · saving video" else "",
                         style = MaterialTheme.typography.labelMedium)
                 }
+                if (live.usesCamera) CameraLightControls(live, viewModel)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically) {
                     val recordingActive =
@@ -266,7 +273,12 @@ fun CameraLiveScreen(viewModel: MainViewModel) {
                 "Point the camera at the booth, then lock them. Switching camera unlocks.",
                 style = MaterialTheme.typography.bodySmall)
             val locks = live.cameraLocks
-            CameraLockRow("Lock exposure", locks.exposure) { viewModel.setCameraLocks(locks.copy(exposure = it)) }
+            CameraLockRow("Lock exposure", locks.exposure, enabled = live.manualExposure == null) {
+                viewModel.setCameraLocks(locks.copy(exposure = it))
+            }
+            if (live.manualExposure != null) {
+                Text("Manual exposure is on: brightness is already fixed.", style = MaterialTheme.typography.bodySmall)
+            }
             CameraLockRow("Lock focus", locks.focus) { viewModel.setCameraLocks(locks.copy(focus = it)) }
             CameraLockRow("Lock white balance", locks.whiteBalance) { viewModel.setCameraLocks(locks.copy(whiteBalance = it)) }
             HorizontalDivider()
@@ -289,11 +301,103 @@ fun CameraLiveScreen(viewModel: MainViewModel) {
 }
 
 @Composable
-private fun CameraLockRow(label: String, locked: Boolean, onChange: (Boolean) -> Unit) {
+private fun CameraLockRow(label: String, locked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically) {
-        Text(label); Switch(locked, onChange)
+        Text(label); Switch(locked, onChange, enabled = enabled)
     }
+}
+
+/**
+ * On-screen light controls, so the brightness can be fixed without opening the settings sheet:
+ * Auto, Lock (freeze what auto exposure has now) or Manual (fixed shutter + ISO, which also
+ * stops the flicker of lights on mains power), plus a white-balance lock for colour shifts.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CameraLightControls(live: LiveStreamState, viewModel: MainViewModel) {
+    val locks = live.cameraLocks
+    val manual = live.manualExposure
+    val range = live.manualExposureRange
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("Light", style = MaterialTheme.typography.labelMedium)
+            FilterChip(
+                selected = manual == null && !locks.exposure,
+                onClick = {
+                    if (manual != null) viewModel.setManualExposure(null)
+                    else if (locks.exposure) viewModel.setCameraLocks(locks.copy(exposure = false))
+                },
+                label = { Text("Auto") }
+            )
+            FilterChip(
+                selected = manual == null && locks.exposure,
+                onClick = {
+                    if (manual != null) viewModel.setManualExposure(null)
+                    viewModel.setCameraLocks(locks.copy(exposure = true))
+                },
+                label = { Text("Lock") }
+            )
+            FilterChip(
+                selected = manual != null,
+                onClick = { if (manual == null) viewModel.startManualExposure() },
+                enabled = range != null,
+                label = { Text("Manual") }
+            )
+            FilterChip(
+                selected = locks.whiteBalance,
+                onClick = { viewModel.setCameraLocks(locks.copy(whiteBalance = !locks.whiteBalance)) },
+                label = { Text("Lock colour") }
+            )
+        }
+        if (manual != null && range != null) ManualExposureControls(manual, range, viewModel)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ManualExposureControls(manual: ManualExposure, range: ManualExposureRange, viewModel: MainViewModel) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text("Shutter", style = MaterialTheme.typography.labelMedium)
+        range.shutterTimesNs.forEach { shutter ->
+            FilterChip(
+                selected = shutter == manual.exposureTimeNs,
+                onClick = {
+                    // Keep the brightness: a shorter shutter gets a proportionally higher ISO.
+                    val iso = (manual.iso.toDouble() * manual.exposureTimeNs / shutter).roundToInt()
+                    viewModel.setManualExposure(ManualExposure(shutter, iso))
+                },
+                label = { Text(ManualExposureRange.shutterLabel(shutter)) }
+            )
+        }
+    }
+    // ISO on a logarithmic slider: each step is the same change in brightness.
+    val logMin = ln(range.isoMin.toFloat())
+    val logMax = ln(range.isoMax.toFloat())
+    val span = (logMax - logMin).coerceAtLeast(0.0001f)
+    var position by remember(manual.iso, range) {
+        mutableFloatStateOf(((ln(manual.iso.toFloat()) - logMin) / span).coerceIn(0f, 1f))
+    }
+    val shownIso = (range.isoMin * (range.isoMax.toFloat() / range.isoMin).pow(position)).roundToInt()
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("ISO $shownIso", style = MaterialTheme.typography.labelMedium,
+            fontFamily = FontFamily.Monospace, modifier = Modifier.widthIn(min = 72.dp))
+        Slider(
+            value = position,
+            onValueChange = {
+                position = it
+                val iso = (range.isoMin * (range.isoMax.toFloat() / range.isoMin).pow(it)).roundToInt()
+                viewModel.setManualExposure(manual.copy(iso = iso))
+            },
+            modifier = Modifier.weight(1f)
+        )
+    }
+    Text("1/50 or 1/100 stop flicker under lights on 50 Hz power (Europe); 1/60 or 1/120 on 60 Hz. " +
+        "Use ISO for brightness.", style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable

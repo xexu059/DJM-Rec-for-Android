@@ -130,7 +130,11 @@ data class LiveStreamState(
     val videoMessage: String? = null,
     /** Frame rate and bitrate are reduced because the phone is overheating. */
     val overheated: Boolean = false,
-    val cameraLocks: CameraLocks = CameraLocks()
+    val cameraLocks: CameraLocks = CameraLocks(),
+    /** Fixed shutter + ISO chosen by the user; null while the camera sets exposure itself. */
+    val manualExposure: ManualExposure? = null,
+    /** What the open camera allows for manual exposure; null if it has no manual sensor control. */
+    val manualExposureRange: ManualExposureRange? = null
 ) {
     val isActive: Boolean
         get() = status == LiveStreamStatus.PREPARING ||
@@ -152,3 +156,33 @@ data class CameraLocks(
     val focus: Boolean = false,
     val whiteBalance: Boolean = false
 )
+
+/** Manual exposure: shutter time in nanoseconds and sensor ISO, both held fixed. */
+data class ManualExposure(val exposureTimeNs: Long, val iso: Int)
+
+/**
+ * Manual exposure limits of the open camera. [shutterTimesNs] holds only shutter speeds the
+ * sensor supports that also fit inside one video frame.
+ */
+data class ManualExposureRange(
+    val isoMin: Int,
+    val isoMax: Int,
+    val shutterTimesNs: List<Long>
+) {
+    fun clamp(exposure: ManualExposure): ManualExposure = ManualExposure(
+        exposureTimeNs = shutterTimesNs.minByOrNull { kotlin.math.abs(it - exposure.exposureTimeNs) }
+            ?: exposure.exposureTimeNs,
+        iso = exposure.iso.coerceIn(isoMin, isoMax)
+    )
+
+    companion object {
+        /**
+         * Offered shutter speeds (1/x s). 1/50 and 1/100 do not flicker under lights on 50 Hz
+         * power (Europe); 1/60 and 1/120 do the same on 60 Hz power (Americas).
+         */
+        val SHUTTER_DENOMINATORS = listOf(50, 60, 100, 120, 250)
+
+        fun shutterLabel(exposureTimeNs: Long): String =
+            "1/${(1_000_000_000.0 / exposureTimeNs).let { kotlin.math.round(it).toInt() }}"
+    }
+}

@@ -1,9 +1,14 @@
 package com.audiopro.djmrec.streaming
 
 import android.content.Context
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.media.MediaCodec
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
 import android.view.SurfaceView
@@ -34,6 +39,7 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.roundToInt
 
 class LiveStreamController(context: Context) : ConnectChecker {
     private companion object {
@@ -56,6 +62,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
     private val _state = MutableStateFlow(LiveStreamState())
     val state: StateFlow<LiveStreamState> = _state.asStateFlow()
 
+    @Volatile
     private var stream: RtmpStream? = null
     private var config: LiveStreamConfig? = null
     private var previewView: SurfaceView? = null
@@ -78,6 +85,20 @@ class LiveStreamController(context: Context) : ConnectChecker {
     /** Latest lens focus distance from the camera, used to freeze focus where it is. */
     @Volatile
     private var lastFocusDistance: Float? = null
+    /** Latest automatic ISO and shutter time, the starting point for manual exposure. */
+    @Volatile
+    private var lastIso: Int? = null
+    @Volatile
+    private var lastExposureTimeNs: Long? = null
+
+    /**
+     * Camera control requests (locks, manual exposure) run here. RootEncoder re-issues the
+     * repeating request without a Handler, so Camera2 delivers its per-frame callbacks to the
+     * calling thread's Looper; from [executor], which has no Looper, Camera2 throws and the
+     * change is silently dropped (the lock switches never turned on).
+     */
+    private val cameraControlThread = HandlerThread("DjmCameraControl").apply { start() }
+    private val cameraControl = Handler(cameraControlThread.looper)
 
     private val recordListener = object : RecordController.Listener {
         override fun onStatusChange(status: RecordController.Status) {
@@ -147,6 +168,8 @@ class LiveStreamController(context: Context) : ConnectChecker {
         adaptiveVideoBitrate = AdaptiveVideoBitrate(config.videoBitrate)
         recordBitrate = VideoRecordingPolicy.recordBitrate(config.quality.height)
         lastFocusDistance = null
+        lastIso = null
+        lastExposureTimeNs = null
         userStopping = false
         // The saved file gets full mixer quality; the one AAC encoder feeds stream and file alike.
         val audioBitrate = if (config.recordVideo) VideoRecordingPolicy.AUDIO_BITRATE else config.audioBitrate
@@ -377,23 +400,118 @@ class LiveStreamController(context: Context) : ConnectChecker {
     fun setCameraLocks(locks: CameraLocks) {
         executor.execute {
             val camera = stream?.videoSource as? Camera2Source ?: return@execute
-            val focusDistance = lastFocusDistance
-            val lockFocus = locks.focus && focusDistance != null
-            val wasFocusLocked = _state.value.cameraLocks.focus
-            val applied = runCatching {
-                camera.setCustomRequest { builder ->
-                    builder.set(CaptureRequest.CONTROL_AE_LOCK, locks.exposure)
-                    builder.set(CaptureRequest.CONTROL_AWB_LOCK, locks.whiteBalance)
-                    if (locks.focus && focusDistance != null) {
-                        builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
-                        builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, focusDistance)
+            onCameraControl {
+                val focusDistance = lastFocusDistance
+                val lockFocus = locks.focus && focusDistance != null
+                val wasFocusLocked = _state.value.cameraLocks.focus
+                // Manual exposure already holds exposure fixed; an AE lock has nothing to add.
+                val lockExposure = locks.exposure && _state.value.manualExposure == null
+                val applied = runCatching {
+                    camera.setCustomRequest { builder ->
+                        builder.set(CaptureRequest.CONTROL_AE_LOCK, lockExposure)
+                        builder.set(CaptureRequest.CONTROL_AWB_LOCK, locks.whiteBalance)
+                        if (lockFocus) {
+                            builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                            builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, focusDistance)
+                        }
                     }
+                }.getOrDefault(false)
+                if (applied && wasFocusLocked && !lockFocus) restoreAutoFocus(camera)
+                if (applied) {
+                    _state.update { it.copy(cameraLocks = locks.copy(exposure = lockExposure, focus = lockFocus)) }
+                } else {
+                    Log.w(TAG, "Camera did not accept the lock request")
                 }
-            }.getOrDefault(false)
-            if (applied && wasFocusLocked && !lockFocus) runCatching { camera.enableAutoFocus() }
-            if (applied) _state.update { it.copy(cameraLocks = locks.copy(focus = lockFocus)) }
+            }
         }
     }
+
+    /**
+     * Switches to manual exposure (fixed shutter and ISO), so neither club lights nor strobes
+     * change the brightness. Starts at 1/50 s (no flicker on 50 Hz power) with the ISO that keeps
+     * the brightness automatic exposure was just using.
+     */
+    fun startManualExposure() {
+        val range = _state.value.manualExposureRange ?: return
+        val shutter = range.shutterTimesNs.firstOrNull { it == 1_000_000_000L / 50 }
+            ?: range.shutterTimesNs.first()
+        val iso = lastIso
+        val time = lastExposureTimeNs
+        val startIso = if (iso != null && time != null && time > 0) {
+            (iso.toDouble() * time / shutter).roundToInt()
+        } else {
+            range.isoMin * 4
+        }
+        setManualExposure(ManualExposure(shutter, startIso))
+    }
+
+    /** Sets manual shutter + ISO, or returns to automatic exposure when [exposure] is null. */
+    fun setManualExposure(exposure: ManualExposure?) {
+        executor.execute {
+            val camera = stream?.videoSource as? Camera2Source ?: return@execute
+            val frameDurationNs = 1_000_000_000L / (config?.let(::videoFps) ?: 30)
+            onCameraControl {
+                val range = _state.value.manualExposureRange
+                val target = if (exposure == null) null else range?.clamp(exposure) ?: return@onCameraControl
+                val applied = runCatching {
+                    camera.setCustomRequest { builder ->
+                        // Manual exposure replaces any AE lock, and auto exposure starts unlocked.
+                        builder.set(CaptureRequest.CONTROL_AE_LOCK, false)
+                        if (target != null) {
+                            builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                            builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, target.exposureTimeNs)
+                            builder.set(CaptureRequest.SENSOR_SENSITIVITY, target.iso)
+                            builder.set(CaptureRequest.SENSOR_FRAME_DURATION, frameDurationNs)
+                        } else {
+                            builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                        }
+                    }
+                }.getOrDefault(false)
+                if (applied) {
+                    _state.update {
+                        it.copy(manualExposure = target, cameraLocks = it.cameraLocks.copy(exposure = false))
+                    }
+                } else {
+                    Log.w(TAG, "Camera did not accept manual exposure")
+                }
+            }
+        }
+    }
+
+    /**
+     * Back to continuous autofocus. RootEncoder's enableAutoFocus() leaves AF_TRIGGER_CANCEL in
+     * the repeating request, which restarts the focus scan on every frame; reset it to IDLE.
+     */
+    private fun restoreAutoFocus(camera: Camera2Source) {
+        runCatching {
+            camera.enableAutoFocus()
+            camera.setCustomRequest {
+                it.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
+            }
+        }.onFailure { Log.e(TAG, "Restoring autofocus failed", it) }
+    }
+
+    private fun onCameraControl(block: () -> Unit) {
+        cameraControl.post { runCatching(block).onFailure { Log.e(TAG, "Camera control failed", it) } }
+    }
+
+    /** Manual exposure limits of the open camera, or null without manual sensor control. */
+    private fun readManualExposureRange(camera: Camera2Source): ManualExposureRange? = runCatching {
+        val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val characteristics = manager.getCameraCharacteristics(camera.getCurrentCameraId())
+        val capabilities = characteristics.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+            ?: return@runCatching null
+        if (CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR !in capabilities) return@runCatching null
+        val isoRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+            ?: return@runCatching null
+        val timeRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+            ?: return@runCatching null
+        val frameDurationNs = 1_000_000_000L / (config?.let(::videoFps) ?: 30)
+        val shutters = ManualExposureRange.SHUTTER_DENOMINATORS
+            .map { 1_000_000_000L / it }
+            .filter { it >= timeRange.lower && it <= timeRange.upper && it <= frameDurationNs }
+        if (shutters.isEmpty()) null else ManualExposureRange(isoRange.lower, isoRange.upper, shutters)
+    }.onFailure { Log.e(TAG, "Reading camera exposure range failed", it) }.getOrNull()
 
     fun stop() {
         userStopping = true
@@ -448,13 +566,17 @@ class LiveStreamController(context: Context) : ConnectChecker {
         }
         config = null
         lastFocusDistance = null
+        lastIso = null
+        lastExposureTimeNs = null
         if (!preservePreview) previewView = null
         if (finalState != null) {
             _state.value = finalState.copy(
                 recordingVideo = false,
                 videoSegment = 0,
                 overheated = false,
-                cameraLocks = CameraLocks()
+                cameraLocks = CameraLocks(),
+                manualExposure = null,
+                manualExposureRange = null
             )
         }
     }
@@ -497,10 +619,18 @@ class LiveStreamController(context: Context) : ConnectChecker {
 
     fun switchCamera() {
         executor.execute {
-            (stream?.videoSource as? Camera2Source)?.let { runCatching { it.switchCamera() } }
-            // The other camera starts with automatic exposure, focus and white balance.
-            lastFocusDistance = null
-            _state.update { it.copy(cameraLocks = CameraLocks()) }
+            val camera = stream?.videoSource as? Camera2Source ?: return@execute
+            onCameraControl {
+                runCatching { camera.switchCamera() }
+                // The other camera starts with automatic exposure, focus and white balance.
+                lastFocusDistance = null
+                lastIso = null
+                lastExposureTimeNs = null
+                _state.update {
+                    it.copy(cameraLocks = CameraLocks(), manualExposure = null,
+                        manualExposureRange = readManualExposureRange(camera))
+                }
+            }
         }
     }
 
@@ -508,6 +638,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
         userStopping = true
         executor.submit { stopInternal(LiveStreamState()) }.get()
         executor.shutdownNow()
+        cameraControlThread.quitSafely()
     }
 
     override fun onConnectionStarted(url: String) = Unit
@@ -679,7 +810,8 @@ class LiveStreamController(context: Context) : ConnectChecker {
                 }
 
                 override fun onCameraOpened() {
-                    _state.update { it.copy(cameraOpened = true) }
+                    val range = readManualExposureRange(this@apply)
+                    _state.update { it.copy(cameraOpened = true, manualExposureRange = range) }
                 }
 
                 override fun onCameraDisconnected() {
@@ -693,6 +825,10 @@ class LiveStreamController(context: Context) : ConnectChecker {
             })
             setCustomOnCaptureCompletedCallback { _, _, result ->
                 result.get(CaptureResult.LENS_FOCUS_DISTANCE)?.let { lastFocusDistance = it }
+                if (_state.value.manualExposure == null) {
+                    result.get(CaptureResult.SENSOR_SENSITIVITY)?.let { lastIso = it }
+                    result.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { lastExposureTimeNs = it }
+                }
             }
         }
 
