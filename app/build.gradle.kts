@@ -19,6 +19,13 @@ fun loadProperties(path: String): Properties = Properties().apply {
 }
 
 val appVersion = loadProperties("version.properties")
+// Personal build: CI passes -PbuildNumber=<run number> so every published APK is a newer
+// version for the in-app updater (0.47.2 -> 0.47.2.<n>, versionCode 30 -> 30 + <n>).
+val buildNumber = (findProperty("buildNumber") as String?)?.toIntOrNull()
+// Fixed signing key for the personal build (PKCS12 from GitHub secrets). Android only installs
+// an update signed with the same key as the installed app.
+val personalKeystore = System.getenv("PERSONAL_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+val personalKeystorePassword = System.getenv("PERSONAL_KEYSTORE_PASSWORD").orEmpty()
 val keystoreFile = rootProject.file("keystore.properties")
 val keystore = if (keystoreFile.exists()) loadProperties("keystore.properties") else null
 val streamingFile = rootProject.file("streaming.properties")
@@ -48,12 +55,22 @@ android {
         }
     }
 
+    if (personalKeystore != null) {
+        signingConfigs.getByName("debug") {
+            storeFile = file(personalKeystore)
+            storeType = "pkcs12"
+            storePassword = personalKeystorePassword
+            keyAlias = "djmrec"
+            keyPassword = personalKeystorePassword
+        }
+    }
+
     defaultConfig {
         applicationId = "com.audiopro.djmrec"
         minSdk = 29
         targetSdk = 34
-        versionCode = appVersion.getProperty("VERSION_CODE").toInt()
-        versionName = appVersion.getProperty("VERSION_NAME")
+        versionCode = appVersion.getProperty("VERSION_CODE").toInt() + (buildNumber ?: 0)
+        versionName = appVersion.getProperty("VERSION_NAME") + (buildNumber?.let { ".$it" } ?: "")
         buildConfigField("String", "TWITCH_CLIENT_ID", "\"${twitchClientId.replace("\"", "\\\"")}\"")
         buildConfigField("String", "GOOGLE_OAUTH_CLIENT_ID", "\"$googlePublicClientId\"")
         buildConfigField("boolean", "FIREBASE_CONFIGURED", "true")

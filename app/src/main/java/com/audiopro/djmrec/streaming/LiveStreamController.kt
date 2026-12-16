@@ -555,16 +555,19 @@ class LiveStreamController(context: Context) : ConnectChecker {
                 if (enabled && bokehZoom == null) return@onCameraControl
                 val applied = runCatching {
                     camera.setCustomRequest { builder ->
-                        if (enabled && bokehZoom != null) {
-                            builder.set(CaptureRequest.CONTROL_EXTENDED_SCENE_MODE,
-                                CameraMetadata.CONTROL_EXTENDED_SCENE_MODE_BOKEH_CONTINUOUS)
-                            // The mode only works inside its own zoom range (some phones blur
-                            // with the telephoto lens only).
-                            if (1f !in bokehZoom) builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, bokehZoom.start)
-                        } else {
-                            builder.set(CaptureRequest.CONTROL_EXTENDED_SCENE_MODE,
-                                CameraMetadata.CONTROL_EXTENDED_SCENE_MODE_DISABLED)
-                            builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, 1f)
+                        // Checked above too; repeated so the API 30 keys sit inside the check.
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            if (enabled && bokehZoom != null) {
+                                builder.set(CaptureRequest.CONTROL_EXTENDED_SCENE_MODE,
+                                    CameraMetadata.CONTROL_EXTENDED_SCENE_MODE_BOKEH_CONTINUOUS)
+                                // The mode only works inside its own zoom range (some phones blur
+                                // with the telephoto lens only).
+                                if (1f !in bokehZoom) builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, bokehZoom.start)
+                            } else {
+                                builder.set(CaptureRequest.CONTROL_EXTENDED_SCENE_MODE,
+                                    CameraMetadata.CONTROL_EXTENDED_SCENE_MODE_DISABLED)
+                                builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, 1f)
+                            }
                         }
                     }
                 }.getOrDefault(false)
@@ -580,6 +583,11 @@ class LiveStreamController(context: Context) : ConnectChecker {
      */
     private fun bokehZoomRange(camera: Camera2Source): ClosedFloatingPointRange<Float>? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return bokehZoomRangeR(camera)
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.R)
+    private fun bokehZoomRangeR(camera: Camera2Source): ClosedFloatingPointRange<Float>? {
         return runCatching {
             val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
             val characteristics = manager.getCameraCharacteristics(camera.getCurrentCameraId())

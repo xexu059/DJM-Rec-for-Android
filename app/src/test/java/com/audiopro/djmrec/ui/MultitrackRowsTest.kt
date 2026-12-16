@@ -64,7 +64,7 @@ class MultitrackRowsTest {
         ))
         assertEquals(listOf("Master", "USB 3/4", "USB 5/6"), rows.map { it.title })
         assertEquals("USB 3-4", rows[1].fileLabel)
-        assertEquals("Stereo input", rows[1].subtitle)
+        assertEquals("Entrada estéreo", rows[1].subtitle)
         assertEquals(-3.5f, rows[1].gainDb)
         assertFalse(rows[2].armed)
         assertNull(rows[1].selectedSource)
@@ -75,7 +75,7 @@ class MultitrackRowsTest {
     fun `an odd channel count ends with a mono track`() {
         val rows = MultitrackRows.build(device(0x1234, 0x0001, 5), 5, 0, MultitrackSettings())
         assertEquals("USB 5", rows.last().title)
-        assertEquals("Mono input", rows.last().subtitle)
+        assertEquals("Entrada mono", rows.last().subtitle)
         assertEquals("USB 5", rows.last().fileLabel)
     }
 }

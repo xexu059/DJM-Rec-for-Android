@@ -84,8 +84,7 @@ fun MainScreen(viewModel: MainViewModel) {
     var availableUpdate by remember { mutableStateOf<AppUpdate?>(null) }
 
     LaunchedEffect(Unit) {
-        // Personal build: the original app's GitHub releases are a different app, so no update prompt.
-        availableUpdate = null
+        availableUpdate = UpdateChecker.check(context.applicationContext)
     }
 
     // djmrec://<route> deep links land here and navigate once the shell is up.

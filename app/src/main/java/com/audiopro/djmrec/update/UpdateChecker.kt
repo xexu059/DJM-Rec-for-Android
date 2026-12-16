@@ -27,7 +27,9 @@ sealed interface UpdateCheckResult {
 }
 
 object UpdateChecker {
-    private const val RELEASE_API = "https://api.github.com/repos/P2GR/DJM-Rec-for-Android/releases/latest"
+    private const val RELEASE_API = "https://api.github.com/repos/$REPOSITORY/releases/latest"
+    /** Personal build: updates come from the user's own fork, signed with its fixed key. */
+    private const val REPOSITORY = "xexu059/DJM-Rec-for-Android"
     private const val PREFS = "app_updates"
     private const val CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
     private const val DEFER_INTERVAL_MS = 24L * 60L * 60L * 1000L
@@ -155,17 +157,17 @@ object UpdateChecker {
 
     internal fun isTrustedReleaseUrl(value: String): Boolean = trustedGitHubUrl(
         value,
-        "/P2GR/DJM-Rec-for-Android/releases/tag/"
+        "/$REPOSITORY/releases/tag/"
     )
 
     internal fun isTrustedAssetUrl(value: String): Boolean = trustedGitHubUrl(
         value,
-        "/P2GR/DJM-Rec-for-Android/releases/download/"
+        "/$REPOSITORY/releases/download/"
     )
 
     internal fun isReleaseApkName(value: String): Boolean =
         value.startsWith("DJM-Rec-for-Android-v") &&
-            value.endsWith("-release.apk") &&
+            value.endsWith("-debug.apk") &&
             '/' !in value && '\\' !in value
 
     private fun trustedGitHubUrl(value: String, pathPrefix: String): Boolean {
