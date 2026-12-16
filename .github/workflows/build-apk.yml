@@ -1,8 +1,8 @@
 name: Build test APK
 
-# Builds the debug APK and publishes it on the release page "apk-prueba", so it can be
-# downloaded straight from the phone. The debug app installs next to the normal DJM Rec
-# (package com.audiopro.djmrec.debug) without replacing it.
+# Builds the personal APK, signed with the fixed key from the repository secrets, and publishes
+# it as a normal GitHub release (v<version>.<run number>) with its SHA-256. The app's built-in
+# updater reads the latest release, checks the hash and offers the update.
 on:
   push:
     branches:
@@ -33,14 +33,31 @@ jobs:
         run: chmod +x gradlew
       - name: Install native toolchain
         run: sdkmanager --install "ndk;26.1.10909125" "cmake;3.22.1"
+      - name: Restore signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.PERSONAL_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::Missing secret PERSONAL_KEYSTORE_B64: add the signing key to the repository secrets."
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/djmrec.p12"
+          echo "PERSONAL_KEYSTORE_FILE=$RUNNER_TEMP/djmrec.p12" >> "$GITHUB_ENV"
       - name: Build debug APK
-        run: ./gradlew assembleDebug --console=plain
-      - name: Publish APK on the "apk-prueba" release
+        env:
+          PERSONAL_KEYSTORE_PASSWORD: ${{ secrets.PERSONAL_KEYSTORE_PASSWORD }}
+        run: ./gradlew assembleDebug -PbuildNumber=${{ github.run_number }} --console=plain
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          base=$(grep '^VERSION_NAME=' version.properties | cut -d= -f2)
+          version="$base.${{ github.run_number }}"
+          apk="app/build/outputs/apk/debug/DJM-Rec-for-Android-v$version-debug.apk"
+          test -f "$apk"
+          (cd "$(dirname "$apk")" && sha256sum "$(basename "$apk")" | cut -d' ' -f1 > "$(basename "$apk").sha256")
           gh release delete apk-prueba --yes --cleanup-tag || true
-          gh release create apk-prueba app/build/outputs/apk/debug/*.apk \
-            --title "APK de prueba (control de luz)" \
-            --notes "Debug build of ${GITHUB_SHA}. Installs next to the normal DJM Rec." \
-            --prerelease
+          gh release create "v$version" "$apk" "$apk.sha256" \
+            --title "DJM Rec $version" \
+            --notes "Build of ${GITHUB_SHA}. The app offers this update by itself." \
+            --latest
