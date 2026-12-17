@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -115,14 +116,33 @@ fun SetEditorDialog(recording: LibraryRecording, onClose: () -> Unit) {
         SetEditor.close()
         onClose()
     }
-    Dialog(onDismissRequest = { if (SetEditor.state.value !is EditorState.Exporting) close() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    // A back swipe by accident must not throw away the work: with a set loaded, leaving asks
+    // first. Nothing to lose (still reading, failed, or already exported) closes straight away.
+    var confirmExit by remember { mutableStateOf(false) }
+    val requestClose: () -> Unit = {
+        when (val current = SetEditor.state.value) {
+            is EditorState.Exporting -> Unit
+            is EditorState.Ready -> confirmExit = true
+            is EditorState.Failed -> if (current.analysis != null) confirmExit = true else close()
+            else -> close()
+        }
+        Unit
+    }
+    Dialog(onDismissRequest = requestClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
+        if (confirmExit) AlertDialog(
+            onDismissRequest = { confirmExit = false },
+            title = { Text("¿Salir sin exportar?") },
+            text = { Text("Se pierden el máster y los cortes que has preparado. El set original no se toca.") },
+            confirmButton = { TextButton(onClick = { confirmExit = false; close() }) { Text("Salir") } },
+            dismissButton = { TextButton(onClick = { confirmExit = false }) { Text("Seguir editando") } }
+        )
         Surface(Modifier.fillMaxSize(), color = BackgroundDark) {
             val state by SetEditor.state.collectAsState()
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = close, enabled = state !is EditorState.Exporting) {
+                    IconButton(onClick = requestClose, enabled = state !is EditorState.Exporting) {
                         Icon(Icons.Default.Close, "Cerrar editor")
                     }
                     Column(Modifier.weight(1f)) {
@@ -219,7 +239,7 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
     LaunchedEffect(currentPlan, measured) {
         masterPreview.configure(currentPlan, EditMath.normalizationGainDb(measured, currentPlan?.preset?.targetLufs))
     }
-    LaunchedEffect(exporting, page) { if (exporting || page != 0) masterPreview.stop() }
+    LaunchedEffect(exporting) { if (exporting) masterPreview.stop() }
     val score = remember(currentPlan, measured) {
         currentPlan?.let { Mastering.score(analysis.spectrum, it, measured, peakDb(analysis.samplePeak)) }
     }
@@ -242,7 +262,13 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
             }
             if (page == 1) EditorSection("Recortar") {
                 ZoomWaveform(analysis, trimStart / duration, trimEnd / duration,
-                    fadeIn / duration, fadeOut / duration, preview)
+                    fadeIn / duration, fadeOut / duration) { from ->
+                    // Faults are heard on the original, a few seconds around them.
+                    preview.stop()
+                    listenMastered = false
+                    masterPreview.mastered = false
+                    masterPreview.play(from, from + PREVIEW_MILLIS)
+                }
                 RangeSlider(
                     value = trimStart..trimEnd,
                     onValueChange = { range ->
@@ -257,15 +283,6 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
                     TimeLabel("Inicio", trimStart.roundToLong())
                     TimeLabel("Duración", keptMillis)
                     TimeLabel("Final", trimEnd.roundToLong())
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PreviewButton("Escuchar el inicio", preview.playingFrom == PreviewFrom.START, Modifier.weight(1f)) {
-                        preview.toggle(PreviewFrom.START, trimStart.roundToLong(), trimStart.roundToLong() + PREVIEW_MILLIS)
-                    }
-                    PreviewButton("Escuchar el final", preview.playingFrom == PreviewFrom.END, Modifier.weight(1f)) {
-                        val end = trimEnd.roundToLong()
-                        preview.toggle(PreviewFrom.END, max(trimStart.roundToLong(), end - PREVIEW_MILLIS), end)
-                    }
                 }
             }
             if (page == 1) EditorSection("Fundidos") {
@@ -298,15 +315,17 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
                     TweakSlider("Agudos", treble, !exporting) { treble = it }
                 }
                 score?.let { MasterScoreCard(it) }
+            }
+            // A single listening control on both pages: original, or the master as it will sound.
+            EditorSection("Escuchar") {
                 // One listening control: the same moment as original or as master.
-                Text("ESCUCHAR", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                 val startMs = trimStart.roundToLong()
                 val endMs = trimEnd.roundToLong()
                 val shown = (if (previewPlaying) previewPosition else listenFrom).coerceIn(startMs, max(startMs, endMs - 1000))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledIconButton(onClick = {
                         if (previewPlaying) { listenFrom = previewPosition; masterPreview.stop() }
-                        else { preview.stop(); masterPreview.mastered = listenMastered; masterPreview.play(shown, endMs) }
+                        else { preview.stop(); masterPreview.mastered = listenMastered && master != null; masterPreview.play(shown, endMs) }
                     }, enabled = !exporting, modifier = Modifier.size(48.dp)) {
                         Icon(if (previewPlaying) Icons.Default.Stop else Icons.Default.PlayArrow,
                             if (previewPlaying) "Parar" else "Escuchar")
@@ -455,13 +474,6 @@ private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRan
     }
 }
 
-@Composable
-private fun PreviewButton(label: String, playing: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, modifier = modifier.heightIn(min = 48.dp)) {
-        Icon(if (playing) Icons.Default.Stop else Icons.Default.PlayArrow, null, Modifier.size(18.dp))
-        Text(if (playing) " Parar" else " $label", maxLines = 1)
-    }
-}
 
 /**
  * Overview of the whole set: bars outside the kept range are dimmed, and the fade ramps are
@@ -654,7 +666,7 @@ private fun ZoomWaveform(
     end: Float,
     fadeIn: Float,
     fadeOut: Float,
-    preview: PreviewPlayer
+    onListen: (fromMillis: Long) -> Unit
 ) {
     val peaks = analysis.hopPeaks
     val clipped = analysis.hopClipped
@@ -750,8 +762,7 @@ private fun ZoomWaveform(
                         onClick = {
                             focusOn(issue.startMillis)
                             val from = max(0L, issue.startMillis - 2_000)
-                            preview.stop()
-                            preview.toggle(PreviewFrom.ISSUE, from, from + PREVIEW_MILLIS)
+                            onListen(from)
                         },
                         label = {
                             Text("${issue.kind.label} ${formatClock(issue.startMillis)}",
