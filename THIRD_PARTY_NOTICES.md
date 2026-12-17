@@ -20,11 +20,11 @@ Licensed under the GNU Library General Public License, Version 2. Source:
 https://github.com/toots/shine
 License text: https://github.com/toots/shine/blob/main/COPYING
 
-## Barlow Semi Condensed
+## IBM Plex Sans
 
-The interface typeface (app/src/main/res/font/barlow_sc_*.ttf).
+The interface typeface (app/src/main/res/font/plex_sans_*.ttf), unmodified.
 
-Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
+Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
 
 Licensed under the SIL Open Font License, Version 1.1. See:
 https://openfontlicense.org
