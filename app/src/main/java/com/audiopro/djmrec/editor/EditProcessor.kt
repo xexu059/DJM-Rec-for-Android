@@ -19,7 +19,10 @@ data class EditSettings(
     val fadeOutMillis: Long = 0,
     /** Integrated loudness target in LUFS, or null to keep the level. */
     val targetLufs: Double? = null,
-    val format: RecordingFormat = RecordingFormat.MP3
+    val format: RecordingFormat = RecordingFormat.MP3,
+    /** Mastering profile, or null to export without mastering. Its loudness replaces [targetLufs]. */
+    val mastering: MasterPreset? = null,
+    val masterTweaks: MasterTweaks = MasterTweaks()
 )
 
 object EditMath {
@@ -57,7 +60,9 @@ class EditProcessor(
     private val channels: Int,
     settings: EditSettings,
     gainDb: Double,
-    sourceFrames: Long
+    sourceFrames: Long,
+    /** Processing applied to the kept audio before gain and limiter (the mastering chain). */
+    private val preProcess: ((DoubleArray, Int) -> Unit)? = null
 ) {
     private val startFrame = EditMath.millisToFrames(settings.trimStartMillis, sampleRate).coerceIn(0, sourceFrames)
     private val endFrame = EditMath.millisToFrames(settings.trimEndMillis, sampleRate).coerceIn(startFrame, sourceFrames)
@@ -86,7 +91,9 @@ class EditProcessor(
         var offset = first
         while (offset < last) {
             val count = min(last - offset, scratch.size / channels)
-            for (i in 0 until count * channels) scratch[i] = source[(offset * channels) + i] * gain
+            for (i in 0 until count * channels) scratch[i] = source[(offset * channels) + i]
+            preProcess?.invoke(scratch, count)
+            if (gain != 1.0) for (i in 0 until count * channels) scratch[i] *= gain
             pushThroughLimiter(scratch, count, emit)
             offset += count
         }

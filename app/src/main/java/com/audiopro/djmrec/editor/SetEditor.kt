@@ -31,7 +31,9 @@ class EditorAnalysis internal constructor(
     val totalFrames: Long,
     /** Peak level (0-1) of every 100 ms hop, for the overview waveform. */
     val hopPeaks: FloatArray,
-    private val meter: LoudnessMeter
+    private val meter: LoudnessMeter,
+    /** Tone and band levels, the input for automatic mastering. */
+    val spectrum: SpectralProfile
 ) {
     val durationMillis: Long get() = totalFrames * 1000 / sampleRate
 
@@ -68,6 +70,10 @@ object SetEditor {
     private val _state = MutableStateFlow<EditorState>(EditorState.Idle)
     val state: StateFlow<EditorState> = _state.asStateFlow()
     private var job: Job? = null
+
+    /** Set before opening the editor from "Masterizar": the editor starts on the Auto profile. */
+    @Volatile
+    var openInMastering = false
 
     fun open(context: Context, recording: LibraryRecording) {
         val appContext = context.applicationContext
@@ -125,6 +131,7 @@ object SetEditor {
         PcmDecoders.open(context, recording.uri, recording.extension).use { decoder ->
             val rate = decoder.sampleRate
             val meter = LoudnessMeter(rate, 2)
+            val spectral = SpectralAnalyzer(rate)
             val hopFrames = max(1, rate / 10)
             var hopPeaks = FloatArray(4096)
             var hops = 0
@@ -141,6 +148,7 @@ object SetEditor {
                 if (frames <= 0) break
                 toStereo(source, decoder.channels, stereo, frames)
                 meter.process(stereo, frames)
+                spectral.process(stereo, frames)
                 for (frame in 0 until frames) {
                     hopPeak = max(hopPeak, max(abs(stereo[frame * 2]), abs(stereo[frame * 2 + 1])))
                     if (++framesInHop == hopFrames) {
@@ -160,7 +168,7 @@ object SetEditor {
             if (total == 0L) throw java.io.IOException("el archivo no tiene audio")
             return EditorAnalysis(
                 recording, rate, decoder.channels, decoder.bitsPerSample, total,
-                hopPeaks.copyOf(hops), meter
+                hopPeaks.copyOf(hops), meter, spectral.result()
             )
         }
     }
@@ -168,11 +176,18 @@ object SetEditor {
     private suspend fun render(context: Context, analysis: EditorAnalysis, settings: EditSettings): Pair<Uri, String> {
         val recording = analysis.recording
         val keptEnd = minOf(settings.trimEndMillis, analysis.durationMillis)
-        val gainDb = EditMath.normalizationGainDb(
-            analysis.loudnessLufs(settings.trimStartMillis, keptEnd), settings.targetLufs
-        )
+        val preset = settings.mastering
+        val plan = preset?.let { Mastering.plan(analysis.spectrum, it, settings.masterTweaks) }
+        // Mastering changes the loudness, so it is measured on the mastered sound (a first,
+        // silent pass) and the gain then lands the export on the profile's target.
+        val gainDb = if (plan != null) {
+            EditMath.normalizationGainDb(masteredLoudness(context, analysis, settings, plan), plan.preset.targetLufs)
+        } else {
+            EditMath.normalizationGainDb(analysis.loudnessLufs(settings.trimStartMillis, keptEnd), settings.targetLufs)
+        }
+        val progressBase = if (plan != null) 0.5f else 0f
         val format = settings.format
-        val name = editedName(recording.title, format)
+        val name = editedName(recording.title, format, mastered = plan != null)
         val output = RecordingOutputManager.createNamed(context, name, format)
             ?: throw java.io.IOException("no se pudo crear $name en Music/DJMRec")
         val bits = if (analysis.bitsPerSample >= 24) 24 else 16
@@ -184,7 +199,9 @@ object SetEditor {
         }
         var handleOpen = true
         try {
-            val processor = EditProcessor(analysis.sampleRate, 2, settings, gainDb, analysis.totalFrames)
+            val chain = plan?.let { MasteringChain(analysis.sampleRate, it) }
+            val processor = EditProcessor(analysis.sampleRate, 2, settings, gainDb, analysis.totalFrames,
+                chain?.let { c -> { buffer: DoubleArray, frames: Int -> c.process(buffer, frames) } })
             val ints = IntArray(BLOCK_FRAMES * 2)
             var writeFailed = false
             val emit: (DoubleArray, Int) -> Unit = { buffer, count ->
@@ -207,7 +224,8 @@ object SetEditor {
                     processor.process(stereo, frames, emit)
                     if (writeFailed) throw java.io.IOException("falló la escritura en el almacenamiento")
                     position += frames
-                    val progress = (position.toFloat() / max(1L, endFrame)).coerceAtMost(0.99f)
+                    val progress = progressBase +
+                        (1f - progressBase) * (position.toFloat() / max(1L, endFrame)).coerceAtMost(0.99f)
                     if (progress - lastProgress >= 0.01f) {
                         lastProgress = progress
                         _state.value = EditorState.Exporting(analysis, progress)
@@ -243,8 +261,47 @@ object SetEditor {
     private fun toInt32(sample: Double): Int =
         (sample * 2147483648.0).roundToLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
 
-    internal fun editedName(title: String, format: RecordingFormat): String {
-        val base = title.removeSuffix(" (edit)").take(90)
-        return "$base (edit).${format.extension}"
+    internal fun editedName(title: String, format: RecordingFormat, mastered: Boolean = false): String {
+        val base = title.removeSuffix(" (edit)").removeSuffix(" (master)").take(90)
+        return "$base (${if (mastered) "master" else "edit"}).${format.extension}"
+    }
+
+    /**
+     * Integrated loudness of the kept range after the mastering chain (and the limiter, at unity
+     * gain), measured in a pass that writes nothing. Reports the first half of the export progress.
+     */
+    private suspend fun masteredLoudness(
+        context: Context,
+        analysis: EditorAnalysis,
+        settings: EditSettings,
+        plan: MasterPlan
+    ): Double? {
+        val chain = MasteringChain(analysis.sampleRate, plan)
+        val probe = EditProcessor(analysis.sampleRate, 2, settings.copy(fadeInMillis = 0, fadeOutMillis = 0),
+            0.0, analysis.totalFrames) { buffer, frames -> chain.process(buffer, frames) }
+        val meter = LoudnessMeter(analysis.sampleRate, 2)
+        val measure: (DoubleArray, Int) -> Unit = { buffer, count -> meter.process(buffer, count) }
+        val endFrame = probe.outputFrames + EditMath.millisToFrames(settings.trimStartMillis, analysis.sampleRate)
+        PcmDecoders.open(context, analysis.recording.uri, analysis.recording.extension).use { decoder ->
+            val source = DoubleArray(BLOCK_FRAMES * max(1, decoder.channels))
+            val stereo = DoubleArray(BLOCK_FRAMES * 2)
+            var position = 0L
+            var lastProgress = 0f
+            while (position < endFrame) {
+                coroutineContext.ensureActive()
+                val frames = decoder.read(source, BLOCK_FRAMES)
+                if (frames <= 0) break
+                toStereo(source, decoder.channels, stereo, frames)
+                probe.process(stereo, frames, measure)
+                position += frames
+                val progress = 0.5f * (position.toFloat() / max(1L, endFrame)).coerceAtMost(0.99f)
+                if (progress - lastProgress >= 0.01f) {
+                    lastProgress = progress
+                    _state.value = EditorState.Exporting(analysis, progress)
+                }
+            }
+        }
+        probe.finish(measure)
+        return meter.integratedLufs()
     }
 }
