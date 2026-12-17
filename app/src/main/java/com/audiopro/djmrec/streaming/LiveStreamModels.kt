@@ -181,7 +181,17 @@ data class LiveStreamState(
     /** Fixed shutter + ISO chosen by the user; null while the camera sets exposure itself. */
     val manualExposure: ManualExposure? = null,
     /** What the open camera allows for manual exposure; null if it has no manual sensor control. */
-    val manualExposureRange: ManualExposureRange? = null
+    val manualExposureRange: ManualExposureRange? = null,
+    /** True when the phone's microphone feeds the video because no mixer is connected. */
+    val phoneMic: Boolean = false,
+    /** Current zoom ratio (1 = main lens; below 1 = ultra-wide where the phone offers it). */
+    val zoom: Float = 1f,
+    /** Zoom ratios the open camera accepts; null until it opens. */
+    val zoomRange: ClosedFloatingPointRange<Float>? = null,
+    /** Manual focus distance in diopters (0 = infinity); null while focus is automatic. */
+    val manualFocus: Float? = null,
+    /** Closest focus in diopters the lens reaches; 0 = fixed-focus lens (no manual focus). */
+    val minFocusDiopters: Float = 0f
 ) {
     val isActive: Boolean
         get() = status == LiveStreamStatus.PREPARING ||

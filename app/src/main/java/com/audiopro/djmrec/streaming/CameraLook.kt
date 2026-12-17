@@ -48,7 +48,9 @@ enum class CameraFilter(
 enum class ShootingMode(val label: String) {
     NORMAL("Normal"),
     CLUB_QUICK("Discoteca"),
-    CLUB_PRO("Discoteca Pro");
+    CLUB_PRO("Discoteca Pro"),
+    /** Everything by hand: shutter, ISO, white balance in Kelvin, focus distance, zoom. */
+    PRO("Profesional");
 
     companion object {
         fun fromName(name: String?): ShootingMode = entries.firstOrNull { it.name == name } ?: NORMAL

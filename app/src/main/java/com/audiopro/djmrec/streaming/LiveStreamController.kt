@@ -72,6 +72,8 @@ class LiveStreamController(context: Context) : ConnectChecker {
     private var stream: RtmpStream? = null
     @Volatile
     private var config: LiveStreamConfig? = null
+    /** Setup of the open camera or stream, to reopen it with other audio. */
+    val currentConfig: LiveStreamConfig? get() = config
     private var previewView: SurfaceView? = null
     @Volatile
     private var validationFuture: ScheduledFuture<*>? = null
@@ -195,7 +197,9 @@ class LiveStreamController(context: Context) : ConnectChecker {
             )
             return
         }
-        val audioFormat = StreamAudioFormat.fromCapture(sampleRate)
+        // No mixer (rate 0): the phone's microphone feeds the camera instead.
+        val phoneMic = sampleRate <= 0
+        val audioFormat = if (phoneMic) StreamAudioFormat(48_000, 48_000) else StreamAudioFormat.fromCapture(sampleRate)
         if (audioFormat == null) {
             stopInternal(LiveStreamState(LiveStreamStatus.ERROR,
                 "La mesa indicó una frecuencia no compatible ($sampleRate Hz). Vuelve a conectarla para detectarla otra vez.",
@@ -251,12 +255,14 @@ class LiveStreamController(context: Context) : ConnectChecker {
             }
         }
         val videoSource = createVideoSource(config, sourceFailure)
-        val audioSource = DjmPcmAudioSource(sampleRate, sourceFailure) { totalBytes, peakDb ->
+        val onPcmStats: (Long, Float) -> Unit = { totalBytes, peakDb ->
             _state.update { state ->
                 if (state.isActive) state.copy(audioPcmBytes = totalBytes, audioPeakDb = peakDb)
                 else state
             }
         }
+        val audioSource = if (phoneMic) PhoneMicAudioSource(appContext, onPcmStats)
+            else DjmPcmAudioSource(sampleRate, sourceFailure, onPcmStats)
         val candidate = RtmpStream(appContext, this, videoSource, audioSource)
         candidate.setEncoderErrorCallback(object : CodecErrorCallback {
             override fun onCodecError(type: CodecTypeError, e: MediaCodec.CodecException) {
@@ -297,7 +303,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
             return
         }
         applyFilter(candidate, config.filter)
-        _state.update { it.copy(filter = config.filter, shootingMode = config.shootingMode) }
+        _state.update { it.copy(filter = config.filter, shootingMode = config.shootingMode, phoneMic = phoneMic) }
         if (endpoint == null && config.previewFirst) {
             // Phone-only with preview: camera opens, nothing is recorded until Record is pressed.
             _state.update {
@@ -668,6 +674,28 @@ class LiveStreamController(context: Context) : ConnectChecker {
     }.getOrNull()
 
     /** Exposure compensation in EV (automatic exposure only); 0 = neutral. */
+    /**
+     * Zoom ratio. On phones that join their lenses into one logical camera, the ratio also
+     * switches lens (ultra-wide below 1, telephoto at its own ratios).
+     */
+    fun setZoom(level: Float) {
+        executor.execute {
+            val camera = stream?.videoSource as? Camera2Source ?: return@execute
+            onCameraControl {
+                val range = _state.value.zoomRange ?: return@onCameraControl
+                val target = level.coerceIn(range.start, range.endInclusive)
+                runCatching { camera.setZoom(target) }
+                    .onSuccess { _state.update { it.copy(zoom = target) } }
+                    .onFailure { Log.w(TAG, "Camera did not accept zoom $target", it) }
+            }
+        }
+    }
+
+    private fun readZoomRange(camera: Camera2Source): ClosedFloatingPointRange<Float>? = runCatching {
+        val range = camera.getZoomRange()
+        if (range.upper > range.lower) range.lower..range.upper else null
+    }.getOrNull()
+
     fun setExposureCompensation(ev: Float) {
         executor.execute {
             val camera = stream?.videoSource as? Camera2Source ?: return@execute
@@ -832,6 +860,12 @@ class LiveStreamController(context: Context) : ConnectChecker {
                         } ?: true
                         exposure && applyWhiteBalance(camera, 3800)
                     }
+                    ShootingMode.PRO -> {
+                        // Starts manual from what automatic exposure was just doing.
+                        if (_state.value.manualExposureRange == null) true
+                        else if (lastIso == null) false
+                        else { startManualExposure(); true }
+                    }
                     ShootingMode.NORMAL -> true
                 }
                 if (!done && left > 0) attempt(left - 1)
@@ -839,6 +873,54 @@ class LiveStreamController(context: Context) : ConnectChecker {
         }
         attempt(12)
     }
+
+    /**
+     * Changes the shooting mode on a running stream (a phone-video preview reopens instead):
+     * back to automatic first, then the mode's own settings. The frame rate stays as it is.
+     */
+    fun applyShootingModeLive(mode: ShootingMode) {
+        executor.execute {
+            val camera = stream?.videoSource as? Camera2Source ?: return@execute
+            config = config?.copy(shootingMode = mode)
+            _state.update { it.copy(shootingMode = mode) }
+            onCameraControl {
+                applyManualExposure(camera, null)
+                applyWhiteBalance(camera, null)
+                applyExposureCompensation(camera, 0f)
+                applyShootingMode(mode)
+            }
+        }
+    }
+
+    /** Manual focus at [diopters] (0 = infinity), or back to autofocus when null. */
+    fun setManualFocus(diopters: Float?) {
+        executor.execute {
+            val camera = stream?.videoSource as? Camera2Source ?: return@execute
+            onCameraControl {
+                if (diopters == null) {
+                    restoreAutoFocus(camera)
+                    _state.update { it.copy(manualFocus = null, cameraLocks = it.cameraLocks.copy(focus = false)) }
+                    return@onCameraControl
+                }
+                val max = _state.value.minFocusDiopters
+                if (max <= 0f) return@onCameraControl
+                val value = diopters.coerceIn(0f, max)
+                val applied = runCatching {
+                    camera.setCustomRequest { builder ->
+                        builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                        builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, value)
+                    }
+                }.getOrDefault(false)
+                if (applied) _state.update { it.copy(manualFocus = value, cameraLocks = it.cameraLocks.copy(focus = true)) }
+            }
+        }
+    }
+
+    private fun readMinFocusDiopters(camera: Camera2Source): Float = runCatching {
+        val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        manager.getCameraCharacteristics(camera.getCurrentCameraId())
+            .get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+    }.getOrDefault(0f)
 
     /** Called per captured frame: publishes ISO, shutter and the real frame rate once a second. */
     private fun updateHud() {
@@ -891,7 +973,8 @@ class LiveStreamController(context: Context) : ConnectChecker {
                             } else {
                                 builder.set(CaptureRequest.CONTROL_EXTENDED_SCENE_MODE,
                                     CameraMetadata.CONTROL_EXTENDED_SCENE_MODE_DISABLED)
-                                builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, 1f)
+                                // Back to the zoom the user had chosen.
+                                builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, _state.value.zoom)
                             }
                         }
                     }
@@ -1094,6 +1177,8 @@ class LiveStreamController(context: Context) : ConnectChecker {
                 lastExposureTimeNs = null
                 _state.update {
                     it.copy(cameraLocks = CameraLocks(), manualExposure = null,
+                        zoom = 1f, zoomRange = readZoomRange(camera),
+                        manualFocus = null, minFocusDiopters = readMinFocusDiopters(camera),
                         manualExposureRange = readManualExposureRange(camera),
                         backgroundBlur = false, backgroundBlurSupported = bokehZoomRange(camera) != null)
                 }
@@ -1288,7 +1373,9 @@ class LiveStreamController(context: Context) : ConnectChecker {
                             stabilizationSupported = stabilization, stabilization = false,
                             cameraFps = if (config?.shootingMode == ShootingMode.CLUB_PRO) targetFps else cameraFps,
                             whiteBalanceKelvin = null, whiteBalanceExact = false, whiteBalanceLabel = "AWB",
-                            exposureCompensationEv = 0f, exposureCompensationRange = evRange, focusPoint = null)
+                            exposureCompensationEv = 0f, exposureCompensationRange = evRange, focusPoint = null,
+                            zoom = 1f, zoomRange = readZoomRange(this@apply),
+                            manualFocus = null, minFocusDiopters = readMinFocusDiopters(this@apply))
                     }
                     config?.shootingMode?.let { applyShootingMode(it) }
                 }
