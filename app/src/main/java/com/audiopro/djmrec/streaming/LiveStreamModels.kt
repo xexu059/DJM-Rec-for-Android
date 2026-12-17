@@ -85,7 +85,11 @@ data class LiveStreamConfig(
     /** Camera frame rate asked for; 60 falls back to 30 where the camera cannot deliver it. */
     val fps: Int = 30,
     /** Save video in parts of [VideoRecordingPolicy.SPLIT_MINUTES] instead of one whole file. */
-    val splitVideo: Boolean = false
+    val splitVideo: Boolean = false,
+    /** Save phone video as HEVC (H.265); falls back to H.264 if the encoder refuses. */
+    val hevc: Boolean = false,
+    val shootingMode: ShootingMode = ShootingMode.NORMAL,
+    val filter: CameraFilter = CameraFilter.NATURAL
 ) {
     /** Video bitrate follows the selected [quality] preset. */
     val videoBitrate: Int
@@ -155,6 +159,21 @@ data class LiveStreamState(
     val stabilization: Boolean = false,
     /** Frame rate the camera actually records at in this session. */
     val cameraFps: Int = 30,
+    /** Live ISO, shutter and measured frame rate for the on-screen readout. */
+    val hud: CameraHud = CameraHud(),
+    val filter: CameraFilter = CameraFilter.NATURAL,
+    val shootingMode: ShootingMode = ShootingMode.NORMAL,
+    /** Fixed white balance in kelvin, or null for automatic. */
+    val whiteBalanceKelvin: Int? = null,
+    /** True when the camera takes an exact kelvin value; false when a nearby preset is used. */
+    val whiteBalanceExact: Boolean = false,
+    /** Exposure compensation in EV stops (automatic exposure only). */
+    val exposureCompensationEv: Float = 0f,
+    val exposureCompensationRange: ClosedFloatingPointRange<Float>? = null,
+    /** Video codec of this session: "HEVC" or "H.264". */
+    val videoCodecLabel: String = "H.264",
+    /** Tap-to-focus point in frame coordinates (0..1), shown as a ring; null when none. */
+    val focusPoint: Pair<Float, Float>? = null,
     /** Fixed shutter + ISO chosen by the user; null while the camera sets exposure itself. */
     val manualExposure: ManualExposure? = null,
     /** What the open camera allows for manual exposure; null if it has no manual sensor control. */

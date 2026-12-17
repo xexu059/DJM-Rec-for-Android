@@ -99,6 +99,12 @@ class RecordingService : LifecycleService() {
         const val EXTRA_LIVE_VIDEO_BITRATE = "extra_live_video_bitrate"
         /** Also save camera video + mixer audio as MP4 segments in Movies/DJMRec. */
         const val EXTRA_LIVE_RECORD_VIDEO = "extra_live_record_video"
+        const val EXTRA_LIVE_PREVIEW_FIRST = "extra_live_preview_first"
+        const val EXTRA_LIVE_FPS = "extra_live_fps"
+        const val EXTRA_LIVE_SPLIT_VIDEO = "extra_live_split_video"
+        const val EXTRA_LIVE_HEVC = "extra_live_hevc"
+        const val EXTRA_LIVE_SHOOTING_MODE = "extra_live_shooting_mode"
+        const val EXTRA_LIVE_FILTER = "extra_live_filter"
 
         /** Advanced mode: open raw USB capture with every channel on the native track bus. */
         const val EXTRA_MULTITRACK = "extra_multitrack"
@@ -738,7 +744,14 @@ class RecordingService : LifecycleService() {
                     .coerceIn(1_000_000, 30_000_000),
                 preset = false
             ),
-            recordVideo = intent.getBooleanExtra(EXTRA_LIVE_RECORD_VIDEO, platform == LivePlatform.LOCAL)
+            recordVideo = intent.getBooleanExtra(EXTRA_LIVE_RECORD_VIDEO, platform == LivePlatform.LOCAL),
+            previewFirst = intent.getBooleanExtra(EXTRA_LIVE_PREVIEW_FIRST, false),
+            fps = intent.getIntExtra(EXTRA_LIVE_FPS, 30).coerceIn(24, 60),
+            splitVideo = intent.getBooleanExtra(EXTRA_LIVE_SPLIT_VIDEO, false),
+            hevc = intent.getBooleanExtra(EXTRA_LIVE_HEVC, false),
+            shootingMode = com.audiopro.djmrec.streaming.ShootingMode.fromName(
+                intent.getStringExtra(EXTRA_LIVE_SHOOTING_MODE)),
+            filter = com.audiopro.djmrec.streaming.CameraFilter.fromName(intent.getStringExtra(EXTRA_LIVE_FILTER))
         )
         cameraForegroundActive = usesCamera
         if (!startForegroundNotification()) {
@@ -773,6 +786,17 @@ class RecordingService : LifecycleService() {
     fun setBackgroundBlur(enabled: Boolean) = liveStreamController.setBackgroundBlur(enabled)
 
     fun setStabilization(enabled: Boolean) = liveStreamController.setStabilization(enabled)
+
+    fun setCameraFilter(filter: com.audiopro.djmrec.streaming.CameraFilter) = liveStreamController.setFilter(filter)
+
+    fun setWhiteBalance(kelvin: Int?) = liveStreamController.setWhiteBalance(kelvin)
+
+    fun setExposureCompensation(ev: Float) = liveStreamController.setExposureCompensation(ev)
+
+    fun focusAt(frameX: Float, frameY: Float, lockExposure: Boolean) =
+        liveStreamController.focusAt(frameX, frameY, lockExposure)
+
+    fun clearFocusPoint() = liveStreamController.clearFocusPoint()
 
     /** MP4 segments published by the current (or last) phone video recording. */
     val liveSavedVideos get() = liveStreamController.savedVideos

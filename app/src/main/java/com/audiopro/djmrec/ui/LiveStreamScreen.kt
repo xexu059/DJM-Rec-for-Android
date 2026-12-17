@@ -312,7 +312,7 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
 
     fun startInstagramStory() {
         viewModel.consumeStoryError()
-        val config = viewModel.instagramStoryConfig
+        val config = viewModel.instagramStoryConfig()
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) !=
             PackageManager.PERMISSION_GRANTED) {
             pendingCameraConfig = config
@@ -350,11 +350,11 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
         // 4K is for phone recording only; a stream falls back to 1440p.
         val quality = if (!localOnly && streamQuality == LiveStreamQuality.P2160) LiveStreamQuality.P1440
             else streamQuality
-        val config = LiveStreamConfig(platform, serverUrl, streamKey, videoMode, streamPortrait, artworkUri,
-            quality = quality, recordVideo = videoWillSave, alsoRecordAudio = alsoRecordAudio,
-            previewFirst = localOnly && videoMode != LiveVideoMode.ARTWORK,
-            fps = if (localOnly && videoMode != LiveVideoMode.ARTWORK) phoneVideoFps else 30,
-            splitVideo = splitVideo)
+        // Phone video gets the saved camera setup (mode, filter, HEVC, frame rate) and always
+        // opens as a preview first.
+        val config = viewModel.withCameraPrefs(LiveStreamConfig(platform, serverUrl, streamKey, videoMode,
+            streamPortrait, artworkUri, quality = quality, recordVideo = videoWillSave,
+            alsoRecordAudio = alsoRecordAudio, splitVideo = splitVideo))
         localError = if (config.streams) runCatching { config.endpoint() }.exceptionOrNull()?.message else null
         if (localError != null) { step = 0; return }
         if (!pictureReady) { step = 1; return }
@@ -1016,12 +1016,12 @@ private fun InstagramStoryCard(viewModel: MainViewModel, onStart: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(16.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Historia de Instagram", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text("Un toque graba vídeo vertical fluido a 60 fps con la cámara trasera y el audio de tu mesa. " +
-                "Pulsa Parar y compartir: se abre Instagram con el vídeo y eliges Historia.",
+            Text("Abre la cámara en vertical con el audio de tu mesa. Ajusta la imagen, graba, " +
+                "y al parar se abre Instagram con el vídeo: eliges Historia.",
                 style = MaterialTheme.typography.bodyMedium)
             Button(onClick = onStart, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
                 Icon(Icons.Default.Videocam, null)
-                Text("  Grabar historia de Instagram")
+                Text("  Cámara para historia")
             }
             storyError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AccentAmber) }
         }

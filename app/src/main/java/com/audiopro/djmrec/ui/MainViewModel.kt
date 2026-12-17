@@ -22,7 +22,9 @@ import com.audiopro.djmrec.audio.RecordingHealth
 import com.audiopro.djmrec.audio.RecordingState
 import com.audiopro.djmrec.audio.StereoLevels
 import com.audiopro.djmrec.service.RecordingService
+import com.audiopro.djmrec.streaming.CameraFilter
 import com.audiopro.djmrec.streaming.LiveStreamConfig
+import com.audiopro.djmrec.streaming.ShootingMode
 import com.audiopro.djmrec.streaming.LiveStreamQuality
 import com.audiopro.djmrec.streaming.LiveStreamState
 import com.audiopro.djmrec.streaming.LiveStreamStatus
@@ -867,29 +869,135 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Last Go Live settings, kept in memory to resume an interrupted YouTube broadcast. */
     private var lastLiveConfig: LiveStreamConfig? = null
 
-    /** Vertical 1080x1920, 60 fps rear-camera video with mixer audio, saved to the phone only. */
-    val instagramStoryConfig = LiveStreamConfig(
-        platform = LivePlatform.LOCAL,
-        serverUrl = "",
-        streamKey = "",
-        videoMode = LiveVideoMode.BACK_CAMERA,
-        portrait = true,
-        quality = LiveStreamQuality.P1080,
-        recordVideo = true,
-        alsoRecordAudio = false,
-        fps = 60
+    /** Orientation of the open camera session's video (true = vertical). */
+    fun cameraPortrait(): Boolean = lastLiveConfig?.portrait ?: true
+
+    // ── Camera preferences (local video and Instagram share them) ─────────────────────────
+    val shootingMode = MutableStateFlow(ShootingMode.fromName(prefs.getString("camera_shooting_mode", null)))
+    /** Frame rate of the Discoteca Pro mode: 25 (cinematic) or 50 (smooth); both suit 50 Hz lights. */
+    val proFps = MutableStateFlow(if (prefs.getInt("camera_pro_fps", 50) == 25) 25 else 50)
+    val cameraFilter = MutableStateFlow(CameraFilter.fromName(prefs.getString("camera_filter", null)))
+    /** Phone video as HEVC (half the size for the same picture); Instagram always gets H.264. */
+    val hevcVideo = MutableStateFlow(prefs.getBoolean("camera_hevc", true))
+    val showCameraMeters = MutableStateFlow(prefs.getBoolean("camera_meters", true))
+    /** Instagram Story size: 1080x1920 (what Instagram shows) or 4K vertical. */
+    val storyQuality = MutableStateFlow(if (prefs.getInt("story_quality", 1080) == 2160) 2160 else 1080)
+
+    /** Frame rate for a camera session in the chosen [ShootingMode]. */
+    private fun modeFps(story: Boolean): Int = when (shootingMode.value) {
+        ShootingMode.CLUB_PRO -> proFps.value
+        ShootingMode.CLUB_QUICK -> 50
+        ShootingMode.NORMAL -> if (story) 60 else phoneVideoFps.value
+    }
+
+    /** Applies the saved camera preferences to a phone-video session. */
+    fun withCameraPrefs(config: LiveStreamConfig, story: Boolean = false): LiveStreamConfig =
+        if (config.platform != LivePlatform.LOCAL || config.videoMode == LiveVideoMode.ARTWORK) config
+        else config.copy(
+            previewFirst = true,
+            fps = modeFps(story),
+            hevc = hevcVideo.value && !story,
+            shootingMode = shootingMode.value,
+            filter = cameraFilter.value,
+            splitVideo = splitVideo.value && !story
+        )
+
+    /** Vertical rear-camera video with mixer audio for an Instagram Story, opened as a preview. */
+    fun instagramStoryConfig(): LiveStreamConfig = withCameraPrefs(
+        LiveStreamConfig(
+            platform = LivePlatform.LOCAL,
+            serverUrl = "",
+            streamKey = "",
+            videoMode = LiveVideoMode.BACK_CAMERA,
+            portrait = true,
+            quality = if (storyQuality.value == 2160) LiveStreamQuality.P2160 else LiveStreamQuality.P1080,
+            recordVideo = true,
+            alsoRecordAudio = false
+        ),
+        story = true
     )
 
-    /** Stops the Story recording and, once its MP4 is saved, offers it to Instagram. */
+    /** Restarts the open camera preview with a changed setup (never while recording). */
+    private fun restartCamera(change: (LiveStreamConfig) -> LiveStreamConfig) {
+        val current = lastLiveConfig ?: return
+        val live = _liveStreamState.value
+        if (!live.isActive || !live.localOnly || live.recordingVideo) return
+        startLiveStream(change(current), instagramStoryMode.value)
+    }
+
+    fun setShootingMode(mode: ShootingMode) {
+        prefs.edit().putString("camera_shooting_mode", mode.name).apply()
+        shootingMode.value = mode
+        restartCamera { withCameraPrefs(it, instagramStoryMode.value) }
+    }
+
+    fun setProFps(fps: Int) {
+        val value = if (fps == 25) 25 else 50
+        prefs.edit().putInt("camera_pro_fps", value).apply()
+        proFps.value = value
+        if (shootingMode.value == ShootingMode.CLUB_PRO) restartCamera { withCameraPrefs(it, instagramStoryMode.value) }
+    }
+
+    fun setCameraFilter(filter: CameraFilter) {
+        prefs.edit().putString("camera_filter", filter.name).apply()
+        cameraFilter.value = filter
+        lastLiveConfig = lastLiveConfig?.copy(filter = filter)
+        boundService?.setCameraFilter(filter)
+    }
+
+    fun setHevcVideo(enabled: Boolean) {
+        prefs.edit().putBoolean("camera_hevc", enabled).apply()
+        hevcVideo.value = enabled
+        if (!instagramStoryMode.value) restartCamera { it.copy(hevc = enabled) }
+    }
+
+    fun setShowCameraMeters(show: Boolean) {
+        prefs.edit().putBoolean("camera_meters", show).apply()
+        showCameraMeters.value = show
+    }
+
+    fun setStoryQuality(height: Int) {
+        val value = if (height == 2160) 2160 else 1080
+        prefs.edit().putInt("story_quality", value).apply()
+        storyQuality.value = value
+        if (instagramStoryMode.value) restartCamera {
+            it.copy(quality = if (value == 2160) LiveStreamQuality.P2160 else LiveStreamQuality.P1080)
+        }
+    }
+
+    /** Switches the preview between vertical and horizontal video. */
+    fun toggleCameraOrientation() {
+        restartCamera { it.copy(portrait = !it.portrait) }
+    }
+
+    fun setWhiteBalance(kelvin: Int?) {
+        boundService?.setWhiteBalance(kelvin)
+    }
+
+    fun setExposureCompensation(ev: Float) {
+        boundService?.setExposureCompensation(ev)
+    }
+
+    fun focusAt(frameX: Float, frameY: Float, lockExposure: Boolean) {
+        boundService?.focusAt(frameX, frameY, lockExposure)
+    }
+
+    fun clearFocusPoint() {
+        boundService?.clearFocusPoint()
+    }
+
+    /**
+     * Stops the Story clip and, once its MP4 is saved, offers it to Instagram. The camera stays
+     * open in preview for the next clip.
+     */
     fun stopInstagramStory() {
         val lastSegment = _liveStreamState.value.videoSegment.coerceAtLeast(1)
-        stopLiveStream()
+        boundService?.stopLiveVideoRecording()
         viewModelScope.launch {
             // An MP4 is published only after its index is written, a moment after stopping.
             val videos = withTimeoutOrNull(10_000L) {
                 _savedVideos.first { it.size >= lastSegment }
             } ?: _savedVideos.value
-            instagramStoryMode.value = false
             val video = videos.lastOrNull()
             if (video != null) _storyVideo.value = video
             else _storyError.value = "No se pudo guardar el vídeo de la historia. Revisa el almacenamiento e inténtalo de nuevo."
@@ -970,6 +1078,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     .putExtra(RecordingService.EXTRA_LIVE_VIDEO_HEIGHT, config.quality.height)
                     .putExtra(RecordingService.EXTRA_LIVE_VIDEO_BITRATE, config.quality.videoBitrate)
                     .putExtra(RecordingService.EXTRA_LIVE_RECORD_VIDEO, config.recordVideo)
+                    .putExtra(RecordingService.EXTRA_LIVE_PREVIEW_FIRST, config.previewFirst)
+                    .putExtra(RecordingService.EXTRA_LIVE_FPS, config.fps)
+                    .putExtra(RecordingService.EXTRA_LIVE_SPLIT_VIDEO, config.splitVideo)
+                    .putExtra(RecordingService.EXTRA_LIVE_HEVC, config.hevc)
+                    .putExtra(RecordingService.EXTRA_LIVE_SHOOTING_MODE, config.shootingMode.name)
+                    .putExtra(RecordingService.EXTRA_LIVE_FILTER, config.filter.name)
             )
         }
     }

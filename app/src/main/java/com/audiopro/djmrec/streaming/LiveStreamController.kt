@@ -14,6 +14,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.SurfaceView
 import com.pedro.common.ConnectChecker
+import com.pedro.common.VideoCodec
 import com.pedro.encoder.CodecErrorCallback
 import com.pedro.encoder.input.sources.video.Camera2Source
 import com.pedro.encoder.input.sources.video.VideoSource
@@ -109,6 +110,25 @@ class LiveStreamController(context: Context) : ConnectChecker {
     /** Camera frame rate of the current session: [LiveStreamConfig.fps] if the camera supports it. */
     @Volatile
     private var cameraFps = 30
+    /**
+     * Frame rate asked for ([LiveStreamConfig.fps]). Manual exposure runs the sensor at exactly
+     * this rate (e.g. 25 or 50 fps for 50 Hz club lighting) even when the camera only offers
+     * 30/60 fps ranges to automatic exposure.
+     */
+    @Volatile
+    private var targetFps = 30
+    // Live readout: latest ISO/shutter from capture results and frames counted per second.
+    @Volatile
+    private var hudIso = 0
+    @Volatile
+    private var hudExposureNs = 0L
+    private var hudWindowStartMs = 0L
+    private var hudFrames = 0
+    /** Exposure compensation step of the open camera (EV per index); 0 when unsupported. */
+    @Volatile
+    private var evStep = 0f
+    @Volatile
+    private var evIndexRange: android.util.Range<Int>? = null
     private val cameraControl = Handler(cameraControlThread.looper)
 
     private val recordListener = object : RecordController.Listener {
@@ -177,12 +197,21 @@ class LiveStreamController(context: Context) : ConnectChecker {
         this.config = config
         cameraFramesCaptured.set(0)
         adaptiveVideoBitrate = AdaptiveVideoBitrate(config.videoBitrate)
-        cameraFps = if (config.fps > 30 && config.videoMode != LiveVideoMode.ARTWORK &&
-            cameraSupportsFps(config.videoMode == LiveVideoMode.FRONT_CAMERA,
-                config.quality.width, config.quality.height, config.fps)) config.fps else 30
-        // 60 fps carries twice the pictures: give the file half again the bitrate.
+        targetFps = if (config.videoMode == LiveVideoMode.ARTWORK) 15 else config.fps
+        val front = config.videoMode == LiveVideoMode.FRONT_CAMERA
+        // The camera session runs at a rate its automatic exposure offers: the asked rate if
+        // possible, else 60 for 50 fps (manual exposure then holds 50), else 30.
+        cameraFps = when {
+            config.videoMode == LiveVideoMode.ARTWORK || config.fps <= 30 -> 30
+            cameraSupportsFps(front, config.quality.width, config.quality.height, config.fps) -> config.fps
+            cameraSupportsFps(front, config.quality.width, config.quality.height, 60) -> 60
+            else -> 30
+        }
+        // More than 30 fps carries more pictures: give the file half again the bitrate.
+        // HEVC needs about 70% of the H.264 bitrate for the same picture.
         recordBitrate = VideoRecordingPolicy.recordBitrate(config.quality.height) *
-            (if (cameraFps > 30) 3 else 2) / 2
+            (if (maxOf(cameraFps, targetFps) > 30) 3 else 2) / 2 *
+            (if (config.hevc && !config.streams) 7 else 10) / 10
         lastFocusDistance = null
         lastIso = null
         lastExposureTimeNs = null
@@ -259,6 +288,8 @@ class LiveStreamController(context: Context) : ConnectChecker {
                 config.platform, config.videoMode))
             return
         }
+        applyFilter(candidate, config.filter)
+        _state.update { it.copy(filter = config.filter, shootingMode = config.shootingMode) }
         if (endpoint == null && config.previewFirst) {
             // Phone-only with preview: camera opens, nothing is recorded until Record is pressed.
             _state.update {
@@ -428,7 +459,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
     private fun applyThermalLimits() {
         val active = stream ?: return
         val current = config ?: return
-        val fps = videoFps(current)
+        val fps = maxOf(videoFps(current), targetFps)
         runCatching { active.getGlInterface().forceFpsLimit(if (overheating) minOf(fps, OVERHEAT_FPS) else fps) }
         if (current.streams) {
             val cap = if (overheating) current.videoBitrate * OVERHEAT_BITRATE_PERCENT / 100 else null
@@ -500,32 +531,308 @@ class LiveStreamController(context: Context) : ConnectChecker {
     fun setManualExposure(exposure: ManualExposure?) {
         executor.execute {
             val camera = stream?.videoSource as? Camera2Source ?: return@execute
-            val frameDurationNs = 1_000_000_000L / (config?.let(::videoFps) ?: 30)
             onCameraControl {
-                val range = _state.value.manualExposureRange
-                val target = if (exposure == null) null else range?.clamp(exposure) ?: return@onCameraControl
-                val applied = runCatching {
-                    camera.setCustomRequest { builder ->
-                        // Manual exposure replaces any AE lock, and auto exposure starts unlocked.
-                        builder.set(CaptureRequest.CONTROL_AE_LOCK, false)
-                        if (target != null) {
-                            builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
-                            builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, target.exposureTimeNs)
-                            builder.set(CaptureRequest.SENSOR_SENSITIVITY, target.iso)
-                            builder.set(CaptureRequest.SENSOR_FRAME_DURATION, frameDurationNs)
-                        } else {
-                            builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
-                        }
-                    }
-                }.getOrDefault(false)
-                if (applied) {
-                    _state.update {
-                        it.copy(manualExposure = target, cameraLocks = it.cameraLocks.copy(exposure = false))
-                    }
+                if (!applyManualExposure(camera, exposure)) Log.w(TAG, "Camera did not accept manual exposure")
+            }
+        }
+    }
+
+    /** Camera-control thread only. */
+    private fun applyManualExposure(camera: Camera2Source, exposure: ManualExposure?): Boolean {
+        val frameDurationNs = 1_000_000_000L / targetFps.coerceAtLeast(1)
+        val range = _state.value.manualExposureRange
+        val target = if (exposure == null) null else range?.clamp(exposure) ?: return false
+        val applied = runCatching {
+            camera.setCustomRequest { builder ->
+                // Manual exposure replaces any AE lock, and auto exposure starts unlocked.
+                builder.set(CaptureRequest.CONTROL_AE_LOCK, false)
+                if (target != null) {
+                    builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                    builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, target.exposureTimeNs)
+                    builder.set(CaptureRequest.SENSOR_SENSITIVITY, target.iso)
+                    builder.set(CaptureRequest.SENSOR_FRAME_DURATION, frameDurationNs)
                 } else {
-                    Log.w(TAG, "Camera did not accept manual exposure")
+                    builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
                 }
             }
+        }.getOrDefault(false)
+        if (applied) {
+            _state.update {
+                it.copy(manualExposure = target, cameraLocks = it.cameraLocks.copy(exposure = false))
+            }
+        }
+        return applied
+    }
+
+    /** Colour look baked into preview and recording; takes effect at once. */
+    fun setFilter(filter: CameraFilter) {
+        executor.execute {
+            val active = stream ?: return@execute
+            applyFilter(active, filter)
+            _state.update { it.copy(filter = filter) }
+        }
+    }
+
+    private fun applyFilter(target: RtmpStream, filter: CameraFilter) {
+        runCatching {
+            val gl = target.getGlInterface()
+            if (filter == CameraFilter.NATURAL) gl.clearFilters() else gl.setFilter(ColorGradeFilterRender(filter))
+        }.onFailure { Log.e(TAG, "Applying filter ${filter.name} failed", it) }
+    }
+
+    /**
+     * Fixed white balance in kelvin, or automatic when [kelvin] is null. Android 16 cameras that
+     * offer the CCT colour-correction mode take the exact value; others get the nearest preset
+     * (incandescent ~2850 K, warm fluorescent ~3000 K, fluorescent ~4000 K, daylight ~5500 K).
+     */
+    fun setWhiteBalance(kelvin: Int?) {
+        executor.execute {
+            val camera = stream?.videoSource as? Camera2Source ?: return@execute
+            onCameraControl {
+                if (!applyWhiteBalance(camera, kelvin)) Log.w(TAG, "Camera did not accept white balance")
+            }
+        }
+    }
+
+    /** Camera-control thread only. */
+    private fun applyWhiteBalance(camera: Camera2Source, kelvin: Int?): Boolean {
+        val cct = if (kelvin != null) cctControl(camera) else null
+        val applied = runCatching {
+            camera.setCustomRequest { builder ->
+                builder.set(CaptureRequest.CONTROL_AWB_LOCK, false)
+                when {
+                    kelvin == null -> {
+                        builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
+                        builder.set(CaptureRequest.COLOR_CORRECTION_MODE, CaptureRequest.COLOR_CORRECTION_MODE_FAST)
+                    }
+                    cct != null -> {
+                        builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_OFF)
+                        builder.set(CaptureRequest.COLOR_CORRECTION_MODE, cct.second)
+                        builder.set(cct.first, kelvin)
+                    }
+                    else -> builder.set(CaptureRequest.CONTROL_AWB_MODE, when {
+                        kelvin < 2950 -> CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT
+                        kelvin < 3500 -> CaptureRequest.CONTROL_AWB_MODE_WARM_FLUORESCENT
+                        kelvin < 4800 -> CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT
+                        kelvin < 6000 -> CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT
+                        else -> CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT
+                    })
+                }
+            }
+        }.getOrDefault(false)
+        if (applied) {
+            _state.update {
+                it.copy(whiteBalanceKelvin = kelvin, whiteBalanceExact = kelvin != null && cct != null,
+                    cameraLocks = it.cameraLocks.copy(whiteBalance = false))
+            }
+        }
+        return applied
+    }
+
+    /**
+     * The Android 16 (API 36) colour-temperature request key, when the open camera lists the CCT
+     * colour-correction mode, with that mode's value. Read by reflection: this build compiles
+     * against API 35.
+     */
+    @Suppress("UNCHECKED_CAST")
+    private fun cctControl(camera: Camera2Source): Pair<CaptureRequest.Key<Int>, Int>? = runCatching {
+        if (Build.VERSION.SDK_INT < 36) return@runCatching null
+        val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val characteristics = manager.getCameraCharacteristics(camera.getCurrentCameraId())
+        val modesKey = CameraCharacteristics::class.java
+            .getField("COLOR_CORRECTION_AVAILABLE_MODES").get(null) as CameraCharacteristics.Key<IntArray>
+        val modes = characteristics.get(modesKey) ?: return@runCatching null
+        val cctMode = CameraMetadata::class.java.getField("COLOR_CORRECTION_MODE_CCT").getInt(null)
+        if (cctMode !in modes) return@runCatching null
+        val key = CaptureRequest::class.java.getField("COLOR_CORRECTION_COLOR_TEMPERATURE")
+            .get(null) as CaptureRequest.Key<Int>
+        key to cctMode
+    }.getOrNull()
+
+    /** Exposure compensation in EV (automatic exposure only); 0 = neutral. */
+    fun setExposureCompensation(ev: Float) {
+        executor.execute {
+            val camera = stream?.videoSource as? Camera2Source ?: return@execute
+            onCameraControl {
+                if (!applyExposureCompensation(camera, ev)) Log.w(TAG, "Camera did not accept exposure compensation")
+            }
+        }
+    }
+
+    /** Camera-control thread only. */
+    private fun applyExposureCompensation(camera: Camera2Source, ev: Float): Boolean {
+        val range = evIndexRange ?: return false
+        if (evStep <= 0f) return false
+        val index = (ev / evStep).roundToInt().coerceIn(range.lower, range.upper)
+        val applied = runCatching {
+            camera.setCustomRequest { it.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, index) }
+        }.getOrDefault(false)
+        if (applied) _state.update { it.copy(exposureCompensationEv = index * evStep) }
+        return applied
+    }
+
+    private fun readExposureCompensation(camera: Camera2Source): ClosedFloatingPointRange<Float>? = runCatching {
+        val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val characteristics = manager.getCameraCharacteristics(camera.getCurrentCameraId())
+        val range = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+            ?: return@runCatching null
+        val step = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat()
+            ?: return@runCatching null
+        if (step <= 0f || range.lower >= range.upper) return@runCatching null
+        evIndexRange = range
+        evStep = step
+        (range.lower * step)..(range.upper * step)
+    }.getOrNull()
+
+    /**
+     * Tap to focus (and meter) at a point of the recorded frame, in 0..1 frame coordinates as
+     * shown in the preview. With [lockExposure] the exposure is locked once it has settled there,
+     * like holding a finger on the native camera.
+     */
+    fun focusAt(frameX: Float, frameY: Float, lockExposure: Boolean) {
+        executor.execute {
+            val camera = stream?.videoSource as? Camera2Source ?: return@execute
+            val view = previewView ?: return@execute
+            val current = config ?: return@execute
+            val output = cameraOutputSize ?: return@execute
+            onCameraControl {
+                val point = sensorPoint(camera, current, output, frameX, frameY) ?: return@onCameraControl
+                if (view.width <= 0 || view.height <= 0) return@onCameraControl
+                // RootEncoder maps event x/y over the view onto the full sensor array.
+                val now = SystemClock.uptimeMillis()
+                val event = android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN,
+                    point.first * view.width, point.second * view.height, 0)
+                val focused = runCatching { camera.tapToFocus(view, event) }.getOrDefault(false)
+                event.recycle()
+                meterAt(camera, point)
+                _state.update {
+                    it.copy(focusPoint = frameX to frameY,
+                        cameraLocks = it.cameraLocks.copy(focus = false, exposure = false))
+                }
+                if (lockExposure && _state.value.manualExposure == null) {
+                    cameraControl.postDelayed({
+                        val locked = runCatching {
+                            camera.setCustomRequest { it.set(CaptureRequest.CONTROL_AE_LOCK, true) }
+                        }.getOrDefault(false)
+                        if (locked) _state.update { it.copy(cameraLocks = it.cameraLocks.copy(exposure = true)) }
+                    }, 800L)
+                }
+                if (!focused) Log.w(TAG, "Camera has no tap-to-focus support")
+            }
+        }
+    }
+
+    /** Back to automatic focus and exposure metering over the whole picture. */
+    fun clearFocusPoint() {
+        executor.execute {
+            val camera = stream?.videoSource as? Camera2Source ?: return@execute
+            onCameraControl {
+                runCatching {
+                    camera.setCustomRequest {
+                        it.set(CaptureRequest.CONTROL_AF_REGIONS, null)
+                        it.set(CaptureRequest.CONTROL_AE_REGIONS, null)
+                        it.set(CaptureRequest.CONTROL_AE_LOCK, false)
+                    }
+                }
+                restoreAutoFocus(camera)
+                _state.update {
+                    it.copy(focusPoint = null, cameraLocks = it.cameraLocks.copy(focus = false, exposure = false))
+                }
+            }
+        }
+    }
+
+    private fun meterAt(camera: Camera2Source, point: Pair<Float, Float>) {
+        runCatching {
+            val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val array = manager.getCameraCharacteristics(camera.getCurrentCameraId())
+                .get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return
+            val half = (minOf(array.width(), array.height()) * 0.08f).roundToInt()
+            val x = (point.first * array.width()).roundToInt().coerceIn(half, array.width() - half)
+            val y = (point.second * array.height()).roundToInt().coerceIn(half, array.height() - half)
+            val region = android.hardware.camera2.params.MeteringRectangle(
+                x - half, y - half, half * 2, half * 2, android.hardware.camera2.params.MeteringRectangle.METERING_WEIGHT_MAX - 1)
+            camera.setCustomRequest { it.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(region)) }
+        }
+    }
+
+    /**
+     * Maps a point of the shown frame to normalized sensor-array coordinates. RootEncoder renders
+     * portrait frames in the phone's natural orientation and landscape frames for the phone
+     * turned left (ROTATION_90); the front preview is mirrored. The camera output is a centred
+     * crop of the sensor when its aspect ratio differs.
+     */
+    private fun sensorPoint(
+        camera: Camera2Source,
+        current: LiveStreamConfig,
+        output: android.util.Size,
+        frameX: Float,
+        frameY: Float
+    ): Pair<Float, Float>? = runCatching {
+        val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val characteristics = manager.getCameraCharacteristics(camera.getCurrentCameraId())
+        val orientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        val front = characteristics.get(CameraCharacteristics.LENS_FACING) == CameraMetadata.LENS_FACING_FRONT
+        val array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+            ?: return@runCatching null
+        var nx = if (current.portrait) frameX else 1f - frameY
+        val ny = if (current.portrait) frameY else frameX
+        if (front) nx = 1f - nx
+        var (sx, sy) = when (orientation) {
+            90 -> ny to 1f - nx
+            180 -> 1f - nx to 1f - ny
+            270 -> 1f - ny to nx
+            else -> nx to ny
+        }
+        val sensorAspect = array.width().toFloat() / array.height()
+        val outputAspect = output.width.toFloat() / output.height
+        if (outputAspect > sensorAspect) {
+            val k = sensorAspect / outputAspect
+            sy = (1f - k) / 2f + sy * k
+        } else {
+            val k = outputAspect / sensorAspect
+            sx = (1f - k) / 2f + sx * k
+        }
+        sx.coerceIn(0f, 1f) to sy.coerceIn(0f, 1f)
+    }.getOrNull()
+
+    /**
+     * Sets the camera up for [mode] once it has opened (its session needs a moment, so this
+     * retries a few times). See [ShootingMode].
+     */
+    private fun applyShootingMode(mode: ShootingMode) {
+        if (mode == ShootingMode.NORMAL) return
+        val camera = stream?.videoSource as? Camera2Source ?: return
+        fun attempt(left: Int) {
+            cameraControl.postDelayed({
+                val done = when (mode) {
+                    ShootingMode.CLUB_QUICK -> applyExposureCompensation(camera, -1.5f)
+                    ShootingMode.CLUB_PRO -> {
+                        val shutter = 1_000_000_000L / (targetFps.coerceAtLeast(1) * 2)
+                        val exposure = _state.value.manualExposureRange?.let {
+                            applyManualExposure(camera, ManualExposure(shutter, 400))
+                        } ?: true
+                        exposure && applyWhiteBalance(camera, 3800)
+                    }
+                    ShootingMode.NORMAL -> true
+                }
+                if (!done && left > 0) attempt(left - 1)
+            }, 400L)
+        }
+        attempt(6)
+    }
+
+    /** Called per captured frame: publishes ISO, shutter and the real frame rate once a second. */
+    private fun updateHud() {
+        val now = SystemClock.elapsedRealtime()
+        if (hudWindowStartMs == 0L) hudWindowStartMs = now
+        hudFrames++
+        val window = now - hudWindowStartMs
+        if (window >= 1000L) {
+            val fps = (hudFrames * 1000f / window).roundToInt()
+            hudFrames = 0
+            hudWindowStartMs = now
+            _state.update { it.copy(hud = CameraHud(hudIso, hudExposureNs, fps)) }
         }
     }
 
@@ -644,7 +951,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
             ?: return@runCatching null
         val timeRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
             ?: return@runCatching null
-        val frameDurationNs = 1_000_000_000L / (config?.let(::videoFps) ?: 30)
+        val frameDurationNs = 1_000_000_000L / targetFps.coerceAtLeast(1)
         val shutters = ManualExposureRange.SHUTTER_DENOMINATORS
             .map { 1_000_000_000L / it }
             .filter { it >= timeRange.lower && it <= timeRange.upper && it <= frameDurationNs }
@@ -956,11 +1263,16 @@ class LiveStreamController(context: Context) : ConnectChecker {
                     val blur = bokehZoomRange(this@apply) != null
                     val stabilization = stabilizationSupported(this@apply)
                     // A (re)opened camera starts with automatic exposure, focus, colour and no blur.
+                    val evRange = readExposureCompensation(this@apply)
                     _state.update {
                         it.copy(cameraOpened = true, manualExposureRange = range, backgroundBlurSupported = blur,
                             cameraLocks = CameraLocks(), manualExposure = null, backgroundBlur = false,
-                            stabilizationSupported = stabilization, stabilization = false, cameraFps = cameraFps)
+                            stabilizationSupported = stabilization, stabilization = false,
+                            cameraFps = if (config?.shootingMode == ShootingMode.CLUB_PRO) targetFps else cameraFps,
+                            whiteBalanceKelvin = null, whiteBalanceExact = false,
+                            exposureCompensationEv = 0f, exposureCompensationRange = evRange, focusPoint = null)
                     }
+                    config?.shootingMode?.let { applyShootingMode(it) }
                 }
 
                 override fun onCameraDisconnected() {
@@ -974,6 +1286,9 @@ class LiveStreamController(context: Context) : ConnectChecker {
             })
             setCustomOnCaptureCompletedCallback { _, _, result ->
                 result.get(CaptureResult.LENS_FOCUS_DISTANCE)?.let { lastFocusDistance = it }
+                result.get(CaptureResult.SENSOR_SENSITIVITY)?.let { hudIso = it }
+                result.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { hudExposureNs = it }
+                updateHud()
                 if (_state.value.manualExposure == null) {
                     result.get(CaptureResult.SENSOR_SENSITIVITY)?.let { lastIso = it }
                     result.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { lastExposureTimeNs = it }
@@ -1011,32 +1326,49 @@ class LiveStreamController(context: Context) : ConnectChecker {
      * adaptive stream bitrate never lowers the saved quality. Phone-only uses one encoder.
      */
     private fun prepareVideo(candidate: RtmpStream, config: LiveStreamConfig, recordVideo: Boolean): Boolean {
+        // Phone video may use HEVC; each size tries HEVC first and keeps H.264 as a fallback, so
+        // a refused HEVC encoder never costs resolution. Streams stay H.264 for the platforms.
+        val codecs = if (config.hevc && !config.streams) listOf(VideoCodec.H265, VideoCodec.H264)
+            else listOf(VideoCodec.H264)
         return liveVideoProfiles(config.videoMode, config.portrait, config.quality).any { profile ->
-            val separateRecordEncoder = recordVideo && config.streams
-            val prepared = runCatching {
-                candidate.prepareVideo(
-                    width = profile.sourceWidth,
-                    height = profile.sourceHeight,
-                    bitrate = if (config.streams) config.videoBitrate else recordBitrate,
-                    fps = videoFps(config),
-                    iFrameInterval = 2,
-                    rotation = profile.rotation,
-                    recordWidth = if (separateRecordEncoder) profile.sourceWidth else 0,
-                    recordHeight = if (separateRecordEncoder) profile.sourceHeight else 0,
-                    recordBitrate = recordBitrate
-                )
-            }.getOrDefault(false)
-            if (prepared) {
-                cameraOutputSize = android.util.Size(profile.sourceWidth, profile.sourceHeight)
-                Log.i(
-                    TAG,
-                    "H.264 output ${profile.encodedWidth}x${profile.encodedHeight} at ${videoFps(config)}fps / " +
-                        "${(if (config.streams) config.videoBitrate else recordBitrate) / 1000} kbps" +
-                        if (separateRecordEncoder) " + file ${recordBitrate / 1000} kbps" else ""
-                )
-            }
-            prepared
+            codecs.any { codec -> prepareVideoProfile(candidate, config, recordVideo, profile, codec) }
         }
+    }
+
+    private fun prepareVideoProfile(
+        candidate: RtmpStream,
+        config: LiveStreamConfig,
+        recordVideo: Boolean,
+        profile: LiveVideoProfile,
+        codec: VideoCodec
+    ): Boolean {
+        val separateRecordEncoder = recordVideo && config.streams
+        val prepared = runCatching {
+            candidate.setVideoCodec(codec)
+            candidate.prepareVideo(
+                width = profile.sourceWidth,
+                height = profile.sourceHeight,
+                bitrate = if (config.streams) config.videoBitrate else recordBitrate,
+                fps = videoFps(config),
+                iFrameInterval = 2,
+                rotation = profile.rotation,
+                recordWidth = if (separateRecordEncoder) profile.sourceWidth else 0,
+                recordHeight = if (separateRecordEncoder) profile.sourceHeight else 0,
+                recordBitrate = recordBitrate
+            )
+        }.getOrDefault(false)
+        if (prepared) {
+            cameraOutputSize = android.util.Size(profile.sourceWidth, profile.sourceHeight)
+            val label = if (codec == VideoCodec.H265) "HEVC" else "H.264"
+            _state.update { it.copy(videoCodecLabel = label) }
+            Log.i(
+                TAG,
+                "$label output ${profile.encodedWidth}x${profile.encodedHeight} at ${videoFps(config)}fps " +
+                    "(target $targetFps) / ${(if (config.streams) config.videoBitrate else recordBitrate) / 1000} kbps" +
+                    if (separateRecordEncoder) " + file ${recordBitrate / 1000} kbps" else ""
+            )
+        }
+        return prepared
     }
 }
 

@@ -65,6 +65,11 @@ import kotlin.math.roundToInt
 @Composable
 fun CameraLiveScreen(viewModel: MainViewModel) {
     val live by viewModel.liveStreamState.collectAsState()
+    // Phone video and Instagram Story use the native-style camera; this console is for streams.
+    if (live.localOnly) {
+        CameraNativeScreen(viewModel, live)
+        return
+    }
     val youtube by viewModel.youtubeBroadcastState.collectAsState()
     val recording by viewModel.recordingState.collectAsState()
     val elapsed by viewModel.elapsedMillis.collectAsState()
@@ -425,7 +430,7 @@ private fun CameraLightControls(live: LiveStreamState, viewModel: MainViewModel)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ManualExposureControls(manual: ManualExposure, range: ManualExposureRange, viewModel: MainViewModel) {
+internal fun ManualExposureControls(manual: ManualExposure, range: ManualExposureRange, viewModel: MainViewModel) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically) {
