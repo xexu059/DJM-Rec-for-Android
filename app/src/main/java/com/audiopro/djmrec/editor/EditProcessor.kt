@@ -28,6 +28,7 @@ data class EditSettings(
 object EditMath {
     /** Output never exceeds this peak (-1 dBFS), matching the recorder's safety limiter. */
     const val CEILING = 0.8912509381337456
+    const val CEILING_DB = -1.0
     const val MAX_BOOST_DB = 20.0
     const val MAX_CUT_DB = -30.0
 

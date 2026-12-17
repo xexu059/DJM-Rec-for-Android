@@ -23,6 +23,21 @@ internal interface PcmDecoder : Closeable {
 
     /** Reads up to [maxFrames] frames into [destination]; returns frames read, 0 at the end. */
     fun read(destination: DoubleArray, maxFrames: Int): Int
+
+    /**
+     * Moves forward by about [frames] frames from a freshly opened decoder; returns the frame
+     * where reading continues. The default decodes and drops.
+     */
+    fun skipFrames(frames: Long): Long {
+        val buffer = DoubleArray(4096 * maxOf(1, channels))
+        var done = 0L
+        while (done < frames) {
+            val read = read(buffer, minOf(4096L, frames - done).toInt())
+            if (read <= 0) break
+            done += read
+        }
+        return done
+    }
 }
 
 internal object PcmDecoders {
@@ -148,6 +163,15 @@ internal class WavPcmDecoder(
         }
     }
 
+    override fun skipFrames(frames: Long): Long {
+        val frameBytes = (bytesPerSample * channels).toLong()
+        val bytes = minOf(frames * frameBytes, remainingBytes) / frameBytes * frameBytes
+        if (bytes <= 0) return 0
+        runCatching { input.skipFully(bytes) }.onFailure { remainingBytes = 0; return 0 }
+        if (remainingBytes != Long.MAX_VALUE) remainingBytes -= bytes
+        return bytes / frameBytes
+    }
+
     override fun close() {
         runCatching { input.close() }
         onClose()
@@ -264,6 +288,18 @@ internal class MediaCodecPcmDecoder(context: Context, uri: Uri, override val bit
             pendingEnd = left
         }
         if (pending.size < left + extra) pending = pending.copyOf(maxOf(left + extra, pending.size * 2))
+    }
+
+    /** Jumps with the extractor (MP3 and FLAC frames are all sync points), then flushes. */
+    override fun skipFrames(frames: Long): Long {
+        if (frames <= 0 || sampleRate <= 0) return 0
+        extractor.seekTo(frames * 1_000_000L / sampleRate, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        codec.flush()
+        inputDone = false
+        outputDone = false
+        pendingStart = 0
+        pendingEnd = 0
+        return extractor.sampleTime.coerceAtLeast(0L) * sampleRate / 1_000_000L
     }
 
     override fun close() {

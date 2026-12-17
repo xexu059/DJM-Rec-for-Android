@@ -33,9 +33,14 @@ class EditorAnalysis internal constructor(
     val hopPeaks: FloatArray,
     private val meter: LoudnessMeter,
     /** Tone and band levels, the input for automatic mastering. */
-    val spectrum: SpectralProfile
+    val spectrum: SpectralProfile,
+    /** Per 100 ms hop: true where the audio sat at full scale for 3+ samples in a row (clipping). */
+    val hopClipped: BooleanArray = BooleanArray(hopPeaks.size)
 ) {
     val durationMillis: Long get() = totalFrames * 1000 / sampleRate
+
+    /** Places worth checking by ear: clipping, and dropouts (silence of 1 s or more mid-set). */
+    val issues: List<SetIssue> by lazy { SetIssue.find(hopPeaks, hopClipped) }
 
     val samplePeak: Double get() = meter.samplePeak
 
@@ -65,6 +70,7 @@ sealed interface EditorState {
 object SetEditor {
     private const val TAG = "SetEditor"
     private const val BLOCK_FRAMES = 4096
+    private const val CLIP_LEVEL = 0.999
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _state = MutableStateFlow<EditorState>(EditorState.Idle)
@@ -137,6 +143,9 @@ object SetEditor {
             var hops = 0
             var hopPeak = 0.0
             var framesInHop = 0
+            var hopClipped = BooleanArray(4096)
+            var clipRun = 0
+            var clippedNow = false
             val expectedFrames = max(1L, recording.duration * rate / 1000)
             val source = DoubleArray(BLOCK_FRAMES * max(1, decoder.channels))
             val stereo = DoubleArray(BLOCK_FRAMES * 2)
@@ -150,12 +159,20 @@ object SetEditor {
                 meter.process(stereo, frames)
                 spectral.process(stereo, frames)
                 for (frame in 0 until frames) {
-                    hopPeak = max(hopPeak, max(abs(stereo[frame * 2]), abs(stereo[frame * 2 + 1])))
+                    val level = max(abs(stereo[frame * 2]), abs(stereo[frame * 2 + 1]))
+                    hopPeak = max(hopPeak, level)
+                    // Full scale for 3+ samples in a row is clipping, not a single loud peak.
+                    if (level >= CLIP_LEVEL) { if (++clipRun >= 3) clippedNow = true } else clipRun = 0
                     if (++framesInHop == hopFrames) {
-                        if (hops == hopPeaks.size) hopPeaks = hopPeaks.copyOf(hops * 2)
+                        if (hops == hopPeaks.size) {
+                            hopPeaks = hopPeaks.copyOf(hops * 2)
+                            hopClipped = hopClipped.copyOf(hops * 2)
+                        }
+                        hopClipped[hops] = clippedNow
                         hopPeaks[hops++] = hopPeak.toFloat().coerceAtMost(1f)
                         hopPeak = 0.0
                         framesInHop = 0
+                        clippedNow = false
                     }
                 }
                 total += frames
@@ -168,7 +185,7 @@ object SetEditor {
             if (total == 0L) throw java.io.IOException("el archivo no tiene audio")
             return EditorAnalysis(
                 recording, rate, decoder.channels, decoder.bitsPerSample, total,
-                hopPeaks.copyOf(hops), meter, spectral.result()
+                hopPeaks.copyOf(hops), meter, spectral.result(), hopClipped.copyOf(hops)
             )
         }
     }
@@ -303,5 +320,42 @@ object SetEditor {
         }
         probe.finish(measure)
         return meter.integratedLufs()
+    }
+}
+
+/** Something in the set worth checking: where it starts and ends, and what it is. */
+data class SetIssue(val kind: Kind, val startMillis: Long, val endMillis: Long) {
+    enum class Kind(val label: String) { CLIPPING("Saturación"), DROPOUT("Corte") }
+
+    companion object {
+        private const val HOP_MILLIS = 100L
+        private const val SILENCE = 0.001f // -60 dBFS
+        private const val MIN_DROPOUT_HOPS = 10 // 1 s
+
+        fun find(peaks: FloatArray, clipped: BooleanArray): List<SetIssue> {
+            val found = mutableListOf<SetIssue>()
+            var i = 0
+            while (i < clipped.size) {
+                if (!clipped[i]) { i++; continue }
+                var j = i
+                // Clipping a moment apart is the same passage.
+                while (j + 1 < clipped.size && (clipped[j + 1] || (j + 2 < clipped.size && clipped[j + 2]))) j++
+                found += SetIssue(Kind.CLIPPING, i * HOP_MILLIS, (j + 1) * HOP_MILLIS)
+                i = j + 1
+            }
+            val firstSound = peaks.indexOfFirst { it >= SILENCE }
+            val lastSound = peaks.indexOfLast { it >= SILENCE }
+            if (firstSound >= 0) {
+                i = firstSound
+                while (i <= lastSound) {
+                    if (peaks[i] >= SILENCE) { i++; continue }
+                    var j = i
+                    while (j + 1 <= lastSound && peaks[j + 1] < SILENCE) j++
+                    if (j - i + 1 >= MIN_DROPOUT_HOPS) found += SetIssue(Kind.DROPOUT, i * HOP_MILLIS, (j + 1) * HOP_MILLIS)
+                    i = j + 1
+                }
+            }
+            return found.sortedBy { it.startMillis }
+        }
     }
 }

@@ -101,6 +101,48 @@ object Mastering {
         val thresholds = DoubleArray(3) { profile.compressorBandDb[it] + preset.glueHeadroomDb }
         return MasterPlan(preset, eq, thresholds, tweaks)
     }
+
+    /**
+     * How close the set is to a finished master, before and after [plan], from what can be
+     * measured: tonal balance against the profile's target, loudness against its target, and
+     * peaks under -1 dBFS. Each scores 0-100; the score is their average.
+     */
+    fun score(profile: SpectralProfile, plan: MasterPlan, measuredLufs: Double?, samplePeakDb: Double): MasterScore {
+        val measured = profile.relativeToPink()
+        val target = plan.preset.tonalTarget
+        // The tweaks' shelves and bell mostly land on these bands.
+        val tweak = doubleArrayOf(plan.tweaks.bassDb, plan.tweaks.bassDb * 0.8, plan.tweaks.midDb * 0.4,
+            plan.tweaks.midDb, plan.tweaks.trebleDb * 0.5, plan.tweaks.trebleDb)
+        val after = DoubleArray(6) { measured[it] + plan.eqDb[it] + tweak[it] }
+        val afterRef = after[3]
+        fun tonalError(levels: DoubleArray, reference: Double): Double =
+            sqrt((0 until 6).sumOf { (levels[it] - reference - target[it]).pow(2) } / 6.0)
+        val tonalBefore = tonalScore(tonalError(measured, measured[3]))
+        val tonalAfter = tonalScore(tonalError(after, afterRef))
+        val loudnessBefore = measuredLufs?.let { (100.0 - 8.0 * abs(it - plan.preset.targetLufs)).coerceIn(0.0, 100.0) } ?: 0.0
+        val peakBefore = if (samplePeakDb <= EditMath.CEILING_DB) 100.0
+            else (100.0 - 20.0 * (samplePeakDb - EditMath.CEILING_DB)).coerceIn(0.0, 100.0)
+        val before = ((tonalBefore + loudnessBefore + peakBefore) / 3.0).toInt()
+        // After mastering the loudness lands on the target and the limiter holds -1 dBFS.
+        val afterScore = ((tonalAfter + 100.0 + 100.0) / 3.0).toInt()
+        return MasterScore(tonalBefore.toInt(), tonalAfter.toInt(), before, afterScore, measuredLufs,
+            plan.preset.targetLufs, samplePeakDb)
+    }
+
+    private fun tonalScore(errorDb: Double): Double = (100.0 - 15.0 * errorDb).coerceIn(0.0, 100.0)
+}
+
+/** Before/after figures shown next to the master; see [Mastering.score]. */
+data class MasterScore(
+    val tonalBefore: Int,
+    val tonalAfter: Int,
+    val before: Int,
+    val after: Int,
+    val lufsBefore: Double?,
+    val lufsAfter: Double,
+    val peakBeforeDb: Double
+) {
+    val improvement: Int get() = after - before
 }
 
 /** RBJ biquad in transposed direct form II, one instance per channel. */
