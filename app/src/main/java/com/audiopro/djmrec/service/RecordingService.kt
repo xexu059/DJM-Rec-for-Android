@@ -458,6 +458,18 @@ class RecordingService : LifecycleService() {
         monitorThread = HandlerThread("AudioMonitorThread", Process.THREAD_PRIORITY_DEFAULT).apply { start() }
         monitorHandler = Handler(monitorThread.looper)
         liveStreamController = LiveStreamController(this)
+        // Mixer connected while the camera is open on the phone mic and not recording: reopen
+        // the camera with the mixer's sound.
+        lifecycleScope.launch {
+            _state.collect { state ->
+                val live = liveStreamController.state.value
+                val config = liveStreamController.currentConfig
+                if (state is RecordingState.Monitoring && live.isActive && live.phoneMic && !live.recordingVideo &&
+                    config != null && !config.streams && AudioEngine.isStreamOpen()) {
+                    liveStreamController.start(config, currentSampleRate)
+                }
+            }
+        }
         lifecycleScope.launch {
             var lastDiagnosticStatus: com.audiopro.djmrec.streaming.LiveStreamStatus? = null
             liveStreamController.state.collect {
@@ -710,8 +722,14 @@ class RecordingService : LifecycleService() {
             ?: LiveVideoMode.ARTWORK
         val captureReady = _state.value is RecordingState.Monitoring ||
             _state.value is RecordingState.Recording || _state.value is RecordingState.Paused
-        if (!captureReady || !AudioEngine.isStreamOpen()) {
-            liveStreamController.reject("Conecta una mesa y espera la señal antes de empezar", platform, videoMode)
+        // Without the mixer the camera still opens; the phone's microphone records the sound.
+        val mixerAudio = captureReady && AudioEngine.isStreamOpen()
+        if (!mixerAudio && (videoMode == LiveVideoMode.ARTWORK ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)) {
+            liveStreamController.reject(
+                if (videoMode == LiveVideoMode.ARTWORK) "Conecta una mesa y espera la señal antes de empezar"
+                else "Sin la mesa se usa el micrófono del móvil: permite el acceso al micrófono.",
+                platform, videoMode)
             return
         }
         val usesCamera = videoMode != LiveVideoMode.ARTWORK
@@ -759,7 +777,7 @@ class RecordingService : LifecycleService() {
             liveStreamController.reject("Android bloqueó la cámara. Deja la app abierta e inténtalo de nuevo.", platform, videoMode)
             return
         }
-        liveStreamController.start(config, currentSampleRate)
+        liveStreamController.start(config, if (mixerAudio) currentSampleRate else 0)
     }
 
     fun stopLiveStream(errorMessage: String? = null) {
@@ -792,6 +810,13 @@ class RecordingService : LifecycleService() {
     fun setWhiteBalance(kelvin: Int?) = liveStreamController.setWhiteBalance(kelvin)
 
     fun setExposureCompensation(ev: Float) = liveStreamController.setExposureCompensation(ev)
+
+    fun setCameraZoom(level: Float) = liveStreamController.setZoom(level)
+
+    fun setManualFocus(diopters: Float?) = liveStreamController.setManualFocus(diopters)
+
+    fun applyShootingModeLive(mode: com.audiopro.djmrec.streaming.ShootingMode) =
+        liveStreamController.applyShootingModeLive(mode)
 
     fun focusAt(frameX: Float, frameY: Float, lockExposure: Boolean) =
         liveStreamController.focusAt(frameX, frameY, lockExposure)
