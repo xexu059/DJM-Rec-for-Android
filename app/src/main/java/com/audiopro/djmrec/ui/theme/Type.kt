@@ -5,84 +5,44 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.audiopro.djmrec.R
 
 /**
- * Barlow Semi Condensed (SIL Open Font License): a narrow, technical sans in the spirit of DJ
- * hardware lettering. Monospace stays for running values and timers.
+ * IBM Plex Sans (SIL Open Font License): a sober, engineered grotesque. Every style uses
+ * tabular figures, so timers, levels and readouts keep their width while they change.
  */
-val Barlow = FontFamily(
-    Font(R.font.barlow_sc_regular, FontWeight.Normal),
-    Font(R.font.barlow_sc_medium, FontWeight.Medium),
-    Font(R.font.barlow_sc_semibold, FontWeight.SemiBold),
-    Font(R.font.barlow_sc_bold, FontWeight.Bold)
+val AppFont = FontFamily(
+    Font(R.font.plex_sans_regular, FontWeight.Normal),
+    Font(R.font.plex_sans_medium, FontWeight.Medium),
+    Font(R.font.plex_sans_semibold, FontWeight.SemiBold),
+    Font(R.font.plex_sans_bold, FontWeight.Bold)
+)
+
+private fun style(weight: FontWeight, size: Int, tracking: Double = 0.0) = TextStyle(
+    fontFamily = AppFont,
+    fontWeight = weight,
+    fontSize = size.sp,
+    letterSpacing = tracking.em,
+    fontFeatureSettings = "tnum"
 )
 
 /**
- * Complete Material 3 type scale (previously only four styles were themed and the
- * rest fell back to defaults, breaking hierarchy rhythm). Monospace is reserved for
- * values and timers; labels stay at or above 12sp for legibility.
+ * Quiet hierarchy: few weights, titles at Medium rather than Bold, small labels slightly
+ * tracked like hardware legends.
  */
 val DjmRecTypography = Typography(
-    displaySmall = TextStyle(
-        fontFamily = Barlow,
-        fontWeight = FontWeight.Bold,
-        fontSize = 36.sp
-    ),
-    headlineLarge = TextStyle(
-        fontFamily = Barlow,
-        fontWeight = FontWeight.Bold,
-        fontSize = 32.sp
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = Barlow,
-        fontWeight = FontWeight.Bold,
-        fontSize = 22.sp
-    ),
-    titleLarge = TextStyle(
-        fontFamily = Barlow,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp
-    ),
-    titleMedium = TextStyle(
-        fontFamily = Barlow,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp
-    ),
-    titleSmall = TextStyle(
-        fontFamily = Barlow,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = Barlow,
-        fontWeight = FontWeight.Normal,
-        fontSize = 16.sp
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = Barlow,
-        fontWeight = FontWeight.Normal,
-        fontSize = 14.sp
-    ),
-    bodySmall = TextStyle(
-        fontFamily = Barlow,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp
-    ),
-    labelLarge = TextStyle(
-        fontFamily = Barlow,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp
-    ),
-    labelMedium = TextStyle(
-        fontFamily = Barlow,
-        fontWeight = FontWeight.Medium,
-        fontSize = 12.sp
-    ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Medium,
-        fontSize = 12.sp
-    )
+    displaySmall = style(FontWeight.Normal, 36, -0.01),
+    headlineLarge = style(FontWeight.Normal, 30, -0.01),
+    headlineSmall = style(FontWeight.Medium, 22),
+    titleLarge = style(FontWeight.Medium, 18),
+    titleMedium = style(FontWeight.Medium, 16),
+    titleSmall = style(FontWeight.Medium, 14),
+    bodyLarge = style(FontWeight.Normal, 16),
+    bodyMedium = style(FontWeight.Normal, 14),
+    bodySmall = style(FontWeight.Normal, 12),
+    labelLarge = style(FontWeight.Medium, 14, 0.01),
+    labelMedium = style(FontWeight.Medium, 12, 0.02),
+    labelSmall = style(FontWeight.Medium, 11, 0.04)
 )
