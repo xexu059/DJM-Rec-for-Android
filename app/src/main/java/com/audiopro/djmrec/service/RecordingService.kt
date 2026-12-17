@@ -568,7 +568,8 @@ class RecordingService : LifecycleService() {
     fun applyCapturePreferences() {
         val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
         AudioEngine.setLimiterEnabled(prefs.getBoolean(PREF_SAFETY_LIMITER, true))
-        AudioEngine.setPreRecordEnabled(prefs.getBoolean(PREF_PRE_RECORD, true))
+        // Each recording starts exactly at Record: no pre-recorded audio is ever added.
+        AudioEngine.setPreRecordEnabled(false)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
