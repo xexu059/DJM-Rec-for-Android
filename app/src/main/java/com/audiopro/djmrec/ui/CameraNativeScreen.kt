@@ -93,6 +93,8 @@ fun CameraNativeScreen(viewModel: MainViewModel, live: LiveStreamState) {
     val recording = if (streaming) live.status == LiveStreamStatus.LIVE else live.recordingVideo
     val busy = live.status != LiveStreamStatus.LIVE
     var confirmEnd by rememberSaveable { mutableStateOf(false) }
+    // Stopping a clip always asks first, so a touch by mistake never cuts it.
+    var confirmStopClip by rememberSaveable { mutableStateOf(false) }
     // Pinch zoom works on a local value so the picture follows the fingers smoothly.
     var pinchZoom by remember { mutableFloatStateOf(live.zoom) }
     LaunchedEffect(live.zoom) { pinchZoom = live.zoom }
@@ -319,8 +321,7 @@ fun CameraNativeScreen(viewModel: MainViewModel, live: LiveStreamState) {
                 RecordButton(recording = recording, enabled = if (streaming) true else !busy && (recording || !saving)) {
                     when {
                         streaming -> confirmEnd = true
-                        recording && story -> viewModel.stopInstagramStory()
-                        recording -> viewModel.stopPreviewVideo()
+                        recording -> confirmStopClip = true
                         else -> viewModel.startPreviewVideo()
                     }
                 }
@@ -337,6 +338,18 @@ fun CameraNativeScreen(viewModel: MainViewModel, live: LiveStreamState) {
         }
     }
 
+    if (confirmStopClip) AlertDialog(
+        onDismissRequest = { confirmStopClip = false },
+        title = { Text(if (story) "¿Parar la historia?" else "¿Parar el vídeo?") },
+        text = { Text("Se guarda lo grabado. Lo siguiente que grabes será un archivo nuevo.") },
+        confirmButton = {
+            TextButton(onClick = {
+                confirmStopClip = false
+                if (story) viewModel.stopInstagramStory() else viewModel.stopPreviewVideo()
+            }) { Text("Parar y guardar") }
+        },
+        dismissButton = { TextButton(onClick = { confirmStopClip = false }) { Text("Seguir grabando") } }
+    )
     if (confirmEnd) AlertDialog(
         onDismissRequest = { confirmEnd = false },
         title = { Text("¿Terminar la emisión?") },

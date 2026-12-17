@@ -132,10 +132,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }.getOrDefault(false)
     val keepScreenOn = MutableStateFlow(prefs.getBoolean("keep_screen_on", !batteryExempt))
     val smoothWaveform = MutableStateFlow(prefs.getBoolean("smooth_waveform", true))
-    val confirmStop = MutableStateFlow(prefs.getBoolean("confirm_stop", true))
+    val confirmStop = MutableStateFlow(prefs.getBoolean("confirm_stop_v2", true))
     val trimLeadingSilence = MutableStateFlow(prefs.getBoolean(RecordingService.PREF_TRIM_LEADING_SILENCE, true))
     val safetyLimiter = MutableStateFlow(prefs.getBoolean(RecordingService.PREF_SAFETY_LIMITER, true))
-    val preRecord = MutableStateFlow(prefs.getBoolean(RecordingService.PREF_PRE_RECORD, true))
+    val preRecord = MutableStateFlow(prefs.getBoolean(RecordingService.PREF_PRE_RECORD, false))
     val mp3Copy = MutableStateFlow(prefs.getBoolean(RecordingService.PREF_MP3_COPY, false))
     val silenceAutoStopMinutes = MutableStateFlow(
         prefs.getInt(RecordingService.PREF_SILENCE_AUTO_STOP_MINUTES, RecordingService.DEFAULT_SILENCE_AUTO_STOP_MINUTES)
@@ -191,7 +191,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setKeepScreenOn(value: Boolean) { prefs.edit().putBoolean("keep_screen_on", value).apply(); keepScreenOn.value = value }
     fun setSmoothWaveform(value: Boolean) { prefs.edit().putBoolean("smooth_waveform", value).apply(); smoothWaveform.value = value }
-    fun setConfirmStop(value: Boolean) { prefs.edit().putBoolean("confirm_stop", value).apply(); confirmStop.value = value }
+    fun setConfirmStop(value: Boolean) { prefs.edit().putBoolean("confirm_stop_v2", value).apply(); confirmStop.value = value }
     fun setTrimLeadingSilence(value: Boolean) {
         prefs.edit().putBoolean(RecordingService.PREF_TRIM_LEADING_SILENCE, value).apply()
         trimLeadingSilence.value = value

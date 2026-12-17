@@ -134,7 +134,7 @@ fun SettingsScreen(viewModel: MainViewModel, onOpenSupport: () -> Unit = {}) {
         GroupLabel("Audio")
         SettingsGroup {
             PreferenceSwitch("Limitador de seguridad", "Frena los picos a -1 dBFS.", limiter, viewModel::setSafetyLimiter)
-            PreferenceSwitch("Pregrabación", "Guarda los 15 s anteriores a pulsar Grabar.", preRecord, viewModel::setPreRecord)
+            PreferenceSwitch("Pregrabación", "Añade los 15 s anteriores a pulsar Grabar. Si paras y vuelves a grabar enseguida, el archivo nuevo empieza con lo que sonó entre medias.", preRecord, viewModel::setPreRecord)
             PreferenceSwitch("Recortar silencio inicial", "El archivo empieza en el primer sonido.", trimSilence, viewModel::setTrimLeadingSilence)
             PreferenceSwitch("Confirmar al parar", "Pregunta antes de guardar el set.", confirm, viewModel::setConfirmStop)
             SilenceAutoStopPreference(autoStopMinutes, viewModel::setSilenceAutoStopMinutes)
