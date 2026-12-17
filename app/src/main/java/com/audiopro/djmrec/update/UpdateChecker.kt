@@ -27,9 +27,9 @@ sealed interface UpdateCheckResult {
 }
 
 object UpdateChecker {
-    private const val RELEASE_API = "https://api.github.com/repos/$REPOSITORY/releases/latest"
     /** Personal build: updates come from the user's own fork, signed with its fixed key. */
     private const val REPOSITORY = "xexu059/DJM-Rec-for-Android"
+    private const val RELEASE_API = "https://api.github.com/repos/$REPOSITORY/releases/latest"
     private const val PREFS = "app_updates"
     private const val CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
     private const val DEFER_INTERVAL_MS = 24L * 60L * 60L * 1000L
