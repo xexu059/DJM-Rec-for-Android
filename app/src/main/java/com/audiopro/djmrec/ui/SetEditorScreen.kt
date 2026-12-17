@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,6 +60,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
@@ -70,6 +75,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.audiopro.djmrec.ui.theme.AppFont
 import com.audiopro.djmrec.audio.RecordingFormat
 import com.audiopro.djmrec.editor.EditMath
+import com.audiopro.djmrec.editor.EditCut
 import com.audiopro.djmrec.editor.EditSettings
 import com.audiopro.djmrec.editor.EditorAnalysis
 import com.audiopro.djmrec.editor.EditorState
@@ -211,7 +217,13 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
     // Two pages: the master first, trimming and fades second.
     var page by rememberSaveable(analysis) { mutableStateOf(if (SetEditor.openInMastering) 0 else 1) }
     val exporting = state is EditorState.Exporting
-    val keptMillis = (trimEnd - trimStart).roundToLong()
+    // Stretches removed from the middle of the set, and where the cursor stands on the waveform.
+    var cuts by remember(analysis) { mutableStateOf(listOf<EditCut>()) }
+    var cursor by remember(analysis) { mutableLongStateOf(-1L) }
+    var cutFrom by remember(analysis) { mutableLongStateOf(-1L) }
+    val keptMillis = (trimEnd - trimStart).roundToLong() - cuts.sumOf {
+        (min(it.endMillis.toFloat(), trimEnd) - max(it.startMillis.toFloat(), trimStart)).coerceAtLeast(0f).roundToLong()
+    }
     // Loudness of the kept range comes from the analysis pass, so this is instant.
     val measured = remember(analysis, trimStart.roundToLong() / 1000, trimEnd.roundToLong() / 1000) {
         analysis.loudnessLufs(trimStart.roundToLong(), trimEnd.roundToLong())
@@ -225,7 +237,8 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
         targetLufs = target.lufs,
         format = format,
         mastering = master,
-        masterTweaks = tweaks
+        masterTweaks = tweaks,
+        cuts = cuts
     )
     val preview = rememberPreviewPlayer(analysis.recording)
     // Real-time master listening: original and master on the same audio, switched instantly.
@@ -240,6 +253,7 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
         masterPreview.configure(currentPlan, EditMath.normalizationGainDb(measured, currentPlan?.preset?.targetLufs))
     }
     LaunchedEffect(exporting) { if (exporting) masterPreview.stop() }
+    LaunchedEffect(cuts) { masterPreview.cuts = cuts }
     val score = remember(currentPlan, measured) {
         currentPlan?.let { Mastering.score(analysis.spectrum, it, measured, peakDb(analysis.samplePeak)) }
     }
@@ -260,15 +274,61 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
                     }
                 }
             }
-            if (page == 1) EditorSection("Recortar") {
+            EditorSection("Onda") {
                 ZoomWaveform(analysis, trimStart / duration, trimEnd / duration,
-                    fadeIn / duration, fadeOut / duration) { from ->
+                    fadeIn / duration, fadeOut / duration, cuts, cursor, cutFrom,
+                    onCursor = { cursor = it }) { from ->
                     // Faults are heard on the original, a few seconds around them.
                     preview.stop()
                     listenMastered = false
                     masterPreview.mastered = false
                     masterPreview.play(from, from + PREVIEW_MILLIS)
                 }
+                // Cutting tools: they all work at the cursor (tap the waveform to place it).
+                val here = cursor
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val ready = here >= 0 && !exporting
+                    FilterChip(selected = false, enabled = ready && here < trimEnd - 1000, onClick = { trimStart = here.toFloat() },
+                        label = { Text("⟦ Empezar aquí") })
+                    FilterChip(selected = false, enabled = ready && here > trimStart + 1000, onClick = { trimEnd = here.toFloat() },
+                        label = { Text("Acabar aquí ⟧") })
+                    FilterChip(
+                        selected = cutFrom >= 0,
+                        enabled = ready,
+                        onClick = {
+                            if (cutFrom < 0) cutFrom = here
+                            else {
+                                val a = min(cutFrom, here)
+                                val b = max(cutFrom, here)
+                                if (b - a >= 100) cuts = cuts + EditCut(a, b)
+                                cutFrom = -1L
+                            }
+                        },
+                        label = { Text(if (cutFrom < 0) "✂ Quitar desde aquí" else "✂ Quitar hasta aquí") }
+                    )
+                    if (cutFrom >= 0) FilterChip(selected = false, onClick = { cutFrom = -1L }, label = { Text("Cancelar") })
+                    FilterChip(selected = false, enabled = ready, onClick = {
+                        preview.stop()
+                        masterPreview.mastered = listenMastered && master != null
+                        masterPreview.play(here, trimEnd.roundToLong())
+                    }, label = { Text("▶ Escuchar aquí") })
+                }
+                Text(
+                    when {
+                        cutFrom >= 0 -> "Inicio del tramo en ${formatClock(cutFrom)}. Toca la onda donde acaba y pulsa «Quitar hasta aquí»."
+                        here < 0 -> "Toca la onda para colocar el cursor. Pellizca para ampliar."
+                        else -> "Cursor en ${formatClock(here)}"
+                    },
+                    style = MaterialTheme.typography.labelSmall, color = TextSecondary
+                )
+                if (cuts.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    cuts.sortedBy { it.startMillis }.forEach { cut ->
+                        FilterChip(selected = false, enabled = !exporting, onClick = { cuts = cuts - cut },
+                            label = { Text("Quitado ${formatClock(cut.startMillis)}–${formatClock(cut.endMillis)}  ✕") })
+                    }
+                }
+            }
+            if (page == 1) EditorSection("Recortar") {
                 RangeSlider(
                     value = trimStart..trimEnd,
                     onValueChange = { range ->
@@ -310,9 +370,12 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
                     MasterEqBars(plan.eqDb)
                     Text(String.format(Locale.US, "%.0f LUFS · compresión en 3 bandas · graves en mono · límite -1 dBFS",
                         preset.targetLufs), style = MaterialTheme.typography.labelMedium, color = AccentBlue)
-                    TweakSlider("Graves", bass, !exporting) { bass = it }
-                    TweakSlider("Medios", mids, !exporting) { mids = it }
-                    TweakSlider("Agudos", treble, !exporting) { treble = it }
+                    // Three EQ knobs on top of the automatic master, like a mixer channel.
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        EqKnob("GRAVES", bass, !exporting) { bass = it }
+                        EqKnob("MEDIOS", mids, !exporting) { mids = it }
+                        EqKnob("AGUDOS", treble, !exporting) { treble = it }
+                    }
                 }
                 score?.let { MasterScoreCard(it) }
             }
@@ -610,16 +673,6 @@ private fun MasterEqBars(eqDb: DoubleArray) {
     }
 }
 
-@Composable
-private fun TweakSlider(label: String, value: Float, enabled: Boolean, onChange: (Float) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(64.dp))
-        Slider(value = value, onValueChange = { onChange((it * 2).roundToLong() / 2f) }, valueRange = -4f..4f,
-            enabled = enabled, modifier = Modifier.weight(1f))
-        Text(String.format(Locale.US, "%+.1f dB", value), style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.width(60.dp))
-    }
-}
 
 
 
@@ -653,10 +706,12 @@ private fun MasterScoreCard(score: MasterScore) {
 }
 
 
+/** Waveform colours, as on club players: one colour, RGB by band, or three stacked bands. */
+private enum class WaveStyle(val label: String) { BLUE("Azul"), RGB("RGB"), THREE_BAND("3 bandas") }
+
 /**
- * The set's waveform with pinch zoom (down to a few seconds across the screen) and drag to move.
- * Clipping shows in red and dropouts as amber bands; each one is listed below to jump to it and
- * hear it.
+ * The set's waveform: pinch to zoom (down to 5 s across), drag to move, tap to place the cursor.
+ * Clipping is marked in red under the wave, dropouts as amber bands, removed stretches darkened.
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -666,16 +721,24 @@ private fun ZoomWaveform(
     end: Float,
     fadeIn: Float,
     fadeOut: Float,
+    cuts: List<EditCut>,
+    cursorMillis: Long,
+    cutFromMillis: Long,
+    onCursor: (Long) -> Unit,
     onListen: (fromMillis: Long) -> Unit
 ) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("djmrec_editor", android.content.Context.MODE_PRIVATE) }
+    var style by remember {
+        mutableStateOf(runCatching { WaveStyle.valueOf(prefs.getString("wave_style", null) ?: "") }.getOrDefault(WaveStyle.THREE_BAND))
+    }
     val peaks = analysis.hopPeaks
     val clipped = analysis.hopClipped
+    val bands = analysis.hopLow.size == peaks.size && peaks.isNotEmpty()
     val hops = peaks.size.coerceAtLeast(1)
-    // Shortest window: 5 s (50 hops) across the width.
     val minSpan = (50f / hops).coerceAtMost(1f)
     var viewStart by remember(analysis) { mutableFloatStateOf(0f) }
     var viewSpan by remember(analysis) { mutableFloatStateOf(1f) }
-    val dim = TextSecondary.copy(alpha = 0.35f)
     val issues = analysis.issues
     val durationMs = analysis.durationMillis.coerceAtLeast(1)
     fun focusOn(millis: Long) {
@@ -683,45 +746,63 @@ private fun ZoomWaveform(
         viewStart = (millis.toFloat() / durationMs - viewSpan / 2f).coerceIn(0f, 1f - viewSpan)
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            WaveStyle.entries.forEach { option ->
+                FilterChip(selected = style == option, onClick = {
+                    style = option
+                    prefs.edit().putString("wave_style", option.name).apply()
+                }, label = { Text(option.label) }, enabled = bands || option == WaveStyle.BLUE)
+            }
+        }
         Canvas(
-            Modifier.fillMaxWidth().height(120.dp)
-                .background(BackgroundDark, RoundedCornerShape(8.dp))
+            Modifier.fillMaxWidth().height(140.dp)
+                .background(Color.Black, RoundedCornerShape(6.dp))
                 .pointerInput(analysis) {
                     detectTransformGestures { centroid, pan, zoom, _ ->
                         val w = size.width.toFloat().coerceAtLeast(1f)
                         val anchor = viewStart + centroid.x / w * viewSpan
                         val span = (viewSpan / zoom).coerceIn(minSpan, 1f)
-                        var newStart = anchor - centroid.x / w * span - pan.x / w * span
-                        newStart = newStart.coerceIn(0f, 1f - span)
                         viewSpan = span
-                        viewStart = newStart
+                        viewStart = (anchor - centroid.x / w * span - pan.x / w * span).coerceIn(0f, 1f - span)
                     }
                 }
-                .semantics { contentDescription = "Forma de onda del set; pellizca para ampliar" }
+                .pointerInput(analysis) {
+                    detectTapGestures { offset ->
+                        val fraction = viewStart + offset.x / size.width.coerceAtLeast(1) * viewSpan
+                        onCursor((fraction.coerceIn(0f, 1f) * durationMs).toLong())
+                    }
+                }
+                .semantics { contentDescription = "Forma de onda del set; toca para colocar el cursor, pellizca para ampliar" }
         ) {
-            val bars = (size.width / 3f).toInt().coerceAtLeast(1)
+            val bars = (size.width / 2f).toInt().coerceAtLeast(1)
             val firstHop = (viewStart * hops).toInt()
             val lastHop = ((viewStart + viewSpan) * hops).toInt().coerceAtMost(hops)
             val visible = (lastHop - firstHop).coerceAtLeast(1)
-            val slot = size.width / min(bars, visible)
             val count = min(bars, visible)
-            // Dropouts first, as bands behind the bars.
+            val slot = size.width / count
+            val mid = size.height / 2f
+            fun xOf(millis: Long) = (millis.toFloat() / durationMs - viewStart) / viewSpan * size.width
             issues.filter { it.kind == SetIssue.Kind.DROPOUT }.forEach { issue ->
-                val a = (issue.startMillis.toFloat() / durationMs - viewStart) / viewSpan
-                val b = (issue.endMillis.toFloat() / durationMs - viewStart) / viewSpan
-                if (b > 0f && a < 1f) drawRect(
-                    AccentAmber.copy(alpha = 0.22f),
-                    topLeft = Offset(a.coerceAtLeast(0f) * size.width, 0f),
-                    size = Size((b.coerceAtMost(1f) - a.coerceAtLeast(0f)) * size.width, size.height)
-                )
+                val a = xOf(issue.startMillis).coerceAtLeast(0f)
+                val b = xOf(issue.endMillis).coerceAtMost(size.width)
+                if (b > a) drawRect(AccentAmber.copy(alpha = 0.22f), Offset(a, 0f), Size(b - a, size.height))
             }
             for (bar in 0 until count) {
                 val from = firstHop + (bar.toLong() * visible / count).toInt()
                 val to = max(from + 1, firstHop + ((bar + 1).toLong() * visible / count).toInt()).coerceAtMost(hops)
                 var peak = 0f
+                var low = 0f
+                var midBand = 0f
+                var high = 0f
                 var clip = false
                 for (i in from until to) {
-                    if (i < peaks.size) peak = max(peak, peaks[i])
+                    if (i >= peaks.size) break
+                    peak = max(peak, peaks[i])
+                    if (bands) {
+                        low = max(low, analysis.hopLow[i])
+                        midBand = max(midBand, analysis.hopMid[i])
+                        high = max(high, analysis.hopHigh[i])
+                    }
                     if (i < clipped.size && clipped[i]) clip = true
                 }
                 val position = (from + to) / 2f / hops
@@ -729,21 +810,59 @@ private fun ZoomWaveform(
                 var factor = 1f
                 if (inside && fadeIn > 0f && position < start + fadeIn) factor = (position - start) / fadeIn
                 if (inside && fadeOut > 0f && position > end - fadeOut) factor = min(factor, (end - position) / fadeOut)
-                val h = max(2f, peak * factor.coerceIn(0f, 1f) * size.height * 0.9f)
-                drawRect(
-                    color = when {
-                        clip -> AccentRed
-                        inside -> AccentGreen
-                        else -> dim
-                    },
-                    topLeft = Offset(bar * slot, (size.height - h) / 2f),
-                    size = Size(max(1f, slot * 0.7f), h)
-                )
+                factor = factor.coerceIn(0f, 1f)
+                val alpha = if (inside) 1f else 0.3f
+                val x = bar * slot
+                val w = max(1f, slot * 0.8f)
+                fun column(level: Float, color: Color) {
+                    val h = max(1f, level * factor * mid * 0.95f)
+                    drawRect(color.copy(alpha = alpha), Offset(x, mid - h), Size(w, h * 2f))
+                }
+                when (style) {
+                    WaveStyle.BLUE -> {
+                        // One blue, lighter where the highs are strong.
+                        val bright = if (bands && peak > 0f) (high / peak).coerceIn(0f, 1f) else 0f
+                        column(peak, lerp(WaveBlue, Color.White, bright * 0.6f))
+                    }
+                    WaveStyle.RGB -> {
+                        // Red lows, green mids, blue highs, mixed by their share.
+                        val sum = (low + midBand + high).coerceAtLeast(1e-6f)
+                        column(peak, Color(
+                            red = (low / sum * 1.6f).coerceIn(0f, 1f),
+                            green = (midBand / sum * 1.6f).coerceIn(0f, 1f),
+                            blue = (high / sum * 1.6f).coerceIn(0f, 1f)
+                        ))
+                    }
+                    WaveStyle.THREE_BAND -> {
+                        // Stacked: lows blue, mids amber, highs white, each at its own level.
+                        val scale = if (peak > 0f) peak / max(low, max(midBand, high)).coerceAtLeast(1e-6f) else 0f
+                        column(low * scale, WaveBlue)
+                        column(midBand * scale, WaveAmber)
+                        column(high * scale, Color.White)
+                    }
+                }
+                if (clip) drawRect(AccentRed, Offset(x, size.height - 5f), Size(w, 5f))
             }
-            // Trim points.
+            cuts.forEach { cut ->
+                val a = xOf(cut.startMillis).coerceAtLeast(0f)
+                val b = xOf(cut.endMillis).coerceAtMost(size.width)
+                if (b > a) {
+                    drawRect(Color.Black.copy(alpha = 0.75f), Offset(a, 0f), Size(b - a, size.height))
+                    drawLine(AccentRed, Offset(a, 0f), Offset(a, size.height), strokeWidth = 2f)
+                    drawLine(AccentRed, Offset(b, 0f), Offset(b, size.height), strokeWidth = 2f)
+                }
+            }
             listOf(start, end).forEach { edge ->
                 val x = (edge - viewStart) / viewSpan * size.width
-                if (x in 0f..size.width) drawLine(AccentOrange, Offset(x, 0f), Offset(x, size.height), strokeWidth = 2f)
+                if (x in 0f..size.width) drawLine(AccentOrange, Offset(x, 0f), Offset(x, size.height), strokeWidth = 3f)
+            }
+            if (cutFromMillis >= 0) {
+                val x = xOf(cutFromMillis)
+                if (x in 0f..size.width) drawLine(AccentRed, Offset(x, 0f), Offset(x, size.height), strokeWidth = 3f)
+            }
+            if (cursorMillis >= 0) {
+                val x = xOf(cursorMillis)
+                if (x in 0f..size.width) drawLine(Color.White, Offset(x, 0f), Offset(x, size.height), strokeWidth = 2f)
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -753,7 +872,7 @@ private fun ZoomWaveform(
             Text(formatClock(((viewStart + viewSpan) * durationMs).toLong()), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
         }
         if (issues.isEmpty()) {
-            Text("Sin saturaciones ni cortes detectados", style = MaterialTheme.typography.labelSmall, color = AccentGreen)
+            Text("Sin saturaciones ni cortes de audio detectados", style = MaterialTheme.typography.labelSmall, color = AccentGreen)
         } else {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 issues.take(30).forEach { issue ->
@@ -761,8 +880,8 @@ private fun ZoomWaveform(
                         selected = false,
                         onClick = {
                             focusOn(issue.startMillis)
-                            val from = max(0L, issue.startMillis - 2_000)
-                            onListen(from)
+                            onCursor(issue.startMillis)
+                            onListen(max(0L, issue.startMillis - 2_000))
                         },
                         label = {
                             Text("${issue.kind.label} ${formatClock(issue.startMillis)}",
@@ -773,5 +892,64 @@ private fun ZoomWaveform(
             }
             if (issues.size > 30) Text("y ${issues.size - 30} más", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
         }
+    }
+}
+
+private val WaveBlue = Color(0xFF1E88FF)
+private val WaveAmber = Color(0xFFFFA726)
+
+private fun lerp(a: Color, b: Color, t: Float): Color = Color(
+    red = a.red + (b.red - a.red) * t,
+    green = a.green + (b.green - a.green) * t,
+    blue = a.blue + (b.blue - a.blue) * t
+)
+
+/**
+ * A mixer-style rotary knob, -4..+4 dB: drag up or down to turn, double tap to centre.
+ */
+@Composable
+private fun EqKnob(label: String, value: Float, enabled: Boolean, onChange: (Float) -> Unit) {
+    var current by remember { mutableFloatStateOf(value) }
+    // Follows outside changes (a reset) without fighting the finger's finer steps.
+    LaunchedEffect(value) { if (kotlin.math.abs(value - current) > 0.3f) current = value }
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Canvas(
+            Modifier.size(64.dp)
+                .pointerInput(enabled) {
+                    if (!enabled) return@pointerInput
+                    detectVerticalDragGestures { _, dragAmount ->
+                        current = (current - dragAmount / 40f).coerceIn(-4f, 4f)
+                        onChange((current * 2).roundToLong() / 2f)
+                    }
+                }
+                .pointerInput(enabled) {
+                    if (!enabled) return@pointerInput
+                    detectTapGestures(onDoubleTap = { current = 0f; onChange(0f) })
+                }
+                .semantics { contentDescription = "$label ${String.format(Locale.US, "%+.1f", value)} dB" }
+        ) {
+            val radius = size.minDimension / 2f
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val sweepTotal = 270f
+            val startAngle = 135f
+            // Track, then the arc from the centre (12 o'clock) to the value.
+            drawArc(Color.White.copy(alpha = 0.15f), startAngle, sweepTotal, false,
+                topLeft = Offset(4f, 4f), size = Size(size.width - 8f, size.height - 8f), style = Stroke(5f))
+            val angleForValue = startAngle + (current + 4f) / 8f * sweepTotal
+            val zero = startAngle + sweepTotal / 2f
+            drawArc(AccentOrange, min(zero, angleForValue), kotlin.math.abs(angleForValue - zero), false,
+                topLeft = Offset(4f, 4f), size = Size(size.width - 8f, size.height - 8f), style = Stroke(5f))
+            drawCircle(Color(0xFF26282C), radius * 0.72f, center)
+            drawCircle(Color.White.copy(alpha = 0.08f), radius * 0.72f, center, style = Stroke(2f))
+            val radians = Math.toRadians(angleForValue.toDouble())
+            val tip = Offset(center.x + (radius * 0.6f * kotlin.math.cos(radians)).toFloat(),
+                center.y + (radius * 0.6f * kotlin.math.sin(radians)).toFloat())
+            val inner = Offset(center.x + (radius * 0.2f * kotlin.math.cos(radians)).toFloat(),
+                center.y + (radius * 0.2f * kotlin.math.sin(radians)).toFloat())
+            drawLine(Color.White, inner, tip, strokeWidth = 4f, cap = StrokeCap.Round)
+        }
+        Text(label, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+        Text(String.format(Locale.US, "%+.1f dB", current), style = MaterialTheme.typography.labelMedium,
+            color = if (kotlin.math.abs(current) < 0.05f) TextSecondary else AccentOrange)
     }
 }
