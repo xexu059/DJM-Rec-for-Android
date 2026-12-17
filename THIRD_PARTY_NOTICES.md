@@ -19,3 +19,12 @@ Copyright (C) Gabriel Bouvigne, Pete Everett, Patrick Roberts and the shine cont
 Licensed under the GNU Library General Public License, Version 2. Source:
 https://github.com/toots/shine
 License text: https://github.com/toots/shine/blob/main/COPYING
+
+## Barlow Semi Condensed
+
+The interface typeface (app/src/main/res/font/barlow_sc_*.ttf).
+
+Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
+
+Licensed under the SIL Open Font License, Version 1.1. See:
+https://openfontlicense.org
