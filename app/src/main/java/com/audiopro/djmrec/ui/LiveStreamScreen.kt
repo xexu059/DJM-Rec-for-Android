@@ -310,15 +310,16 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
         shareVideoToInstagram(context, video)
     }
 
-    fun startInstagramStory() {
+    /** Opens the camera straight away: phone video, or an Instagram Story when [story]. */
+    fun openCamera(story: Boolean) {
         viewModel.consumeStoryError()
-        val config = viewModel.instagramStoryConfig()
+        val config = if (story) viewModel.instagramStoryConfig() else viewModel.localVideoConfig()
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) !=
             PackageManager.PERMISSION_GRANTED) {
             pendingCameraConfig = config
-            pendingInstagramStory = true
+            pendingInstagramStory = story
             cameraPermission.launch(Manifest.permission.CAMERA)
-        } else viewModel.startLiveStream(config, instagramStory = true)
+        } else viewModel.startLiveStream(config, instagramStory = story)
     }
 
     if (liveState.isActive && liveState.usesCamera && viewModel.cameraConsoleOpen.value) {
@@ -428,7 +429,7 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
                         }
                     }
                 }
-                InstagramStoryCard(viewModel, onStart = { startInstagramStory() })
+                CameraShortcutCard(viewModel, onVideo = { openCamera(story = false) }, onStory = { openCamera(story = true) })
                 Text("Comparte tu sesión", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text("Elige destino e imagen y empieza. La mesa USB se prepara sola.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1011,17 +1012,22 @@ private fun LiveStatusCard(liveState: LiveStreamState, captureReady: Boolean) {
  * audio; stopping it opens Instagram with the video.
  */
 @Composable
-private fun InstagramStoryCard(viewModel: MainViewModel, onStart: () -> Unit) {
+private fun CameraShortcutCard(viewModel: MainViewModel, onVideo: () -> Unit, onStory: () -> Unit) {
     val storyError by viewModel.storyError.collectAsState()
     Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Historia de Instagram", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text("Abre la cámara en vertical con el audio de tu mesa. Ajusta la imagen, graba, " +
-                "y al parar se abre Instagram con el vídeo: eliges Historia.",
-                style = MaterialTheme.typography.bodyMedium)
-            Button(onClick = onStart, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                Icon(Icons.Default.Videocam, null)
-                Text("  Cámara para historia")
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Cámara", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text("Con el audio de tu mesa. Calidad, modo y filtros, dentro de la cámara.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = onVideo, modifier = Modifier.weight(1f).heightIn(min = 64.dp)) {
+                    Icon(Icons.Default.Videocam, null)
+                    Text("  Vídeo")
+                }
+                Button(onClick = onStory, modifier = Modifier.weight(1f).heightIn(min = 64.dp)) {
+                    Icon(Icons.Default.Share, null)
+                    Text("  Historia")
+                }
             }
             storyError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AccentAmber) }
         }

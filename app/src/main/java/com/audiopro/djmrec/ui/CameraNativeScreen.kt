@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Tune
@@ -60,7 +61,7 @@ import kotlinx.coroutines.delay
 private val PanelColor = Color.Black.copy(alpha = 0.55f)
 private val Hairline = Color.White.copy(alpha = 0.18f)
 
-private enum class CameraPanel { LIGHT, COLOR, MORE }
+private enum class CameraPanel { QUALITY, LIGHT, COLOR, MORE }
 
 /**
  * Phone video and Instagram Story camera, laid out like the native camera: the picture fills
@@ -202,8 +203,11 @@ fun CameraNativeScreen(viewModel: MainViewModel, live: LiveStreamState) {
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (showMeters) CompactMeters(viewModel, Modifier.padding(horizontal = 16.dp))
-            live.videoMessage?.let {
-                Text(it, color = AccentAmber, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
+            when {
+                busy -> Text("Aplicando…", color = AccentAmber, fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp))
+                live.videoMessage != null -> Text(live.videoMessage.orEmpty(), color = AccentAmber, fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp))
             }
             AnimatedVisibility(visible = panel != null, enter = fadeIn(), exit = fadeOut()) {
                 Column(
@@ -213,9 +217,10 @@ fun CameraNativeScreen(viewModel: MainViewModel, live: LiveStreamState) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     when (panel) {
+                        CameraPanel.QUALITY -> QualityPanel(live, viewModel, story, recording)
                         CameraPanel.LIGHT -> LightPanel(live, viewModel)
                         CameraPanel.COLOR -> ColorPanel(live, viewModel)
-                        CameraPanel.MORE -> MorePanel(live, viewModel, story, recording, grid) { grid = it }
+                        CameraPanel.MORE -> MorePanel(live, viewModel, grid) { grid = it }
                         null -> Unit
                     }
                 }
@@ -242,7 +247,10 @@ fun CameraNativeScreen(viewModel: MainViewModel, live: LiveStreamState) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    PanelButton(Icons.Default.HighQuality, "Calidad", panel == CameraPanel.QUALITY) {
+                        panel = if (panel == CameraPanel.QUALITY) null else CameraPanel.QUALITY
+                    }
                     PanelButton(Icons.Default.WbSunny, "Luz", panel == CameraPanel.LIGHT) {
                         panel = if (panel == CameraPanel.LIGHT) null else CameraPanel.LIGHT
                     }
@@ -294,11 +302,12 @@ private fun cameraReadout(live: LiveStreamState): String {
     val parts = mutableListOf<String>()
     if (hud.iso > 0) parts += "ISO ${hud.iso}"
     if (hud.exposureTimeNs > 0) parts += ManualExposureRange.shutterLabel(hud.exposureTimeNs)
-    parts += live.whiteBalanceKelvin?.let { if (live.whiteBalanceExact) "${it}K" else "≈${it}K" } ?: "AWB"
+    parts += live.whiteBalanceLabel
     if (live.exposureCompensationEv != 0f && live.manualExposure == null) {
         parts += "%+.1f EV".format(live.exposureCompensationEv)
     }
     parts += "${if (hud.fps > 0) hud.fps else live.cameraFps} fps"
+    if (live.videoSizeLabel.isNotEmpty()) parts += live.videoSizeLabel
     parts += live.videoCodecLabel
     if (live.cameraLocks.exposure) parts += "AE-L"
     return parts.joinToString(" · ")
@@ -398,7 +407,7 @@ private fun LightPanel(live: LiveStreamState, viewModel: MainViewModel) {
             )
             ChipRow {
                 listOf(-2f, -1.5f, -1f, 0f).forEach { value ->
-                    PanelChip("%+.1f".format(value), live.exposureCompensationEv == value) {
+                    PanelChip("%+.1f".format(value), kotlin.math.abs(live.exposureCompensationEv - value) < 0.08f) {
                         viewModel.setExposureCompensation(value)
                     }
                 }
@@ -435,16 +444,10 @@ private fun ColorPanel(live: LiveStreamState, viewModel: MainViewModel) {
 private fun MorePanel(
     live: LiveStreamState,
     viewModel: MainViewModel,
-    story: Boolean,
-    recording: Boolean,
     grid: Boolean,
     onGrid: (Boolean) -> Unit
 ) {
     val showMeters by viewModel.showCameraMeters.collectAsState()
-    val hevc by viewModel.hevcVideo.collectAsState()
-    val proFps by viewModel.proFps.collectAsState()
-    val mode by viewModel.shootingMode.collectAsState()
-    val storyQuality by viewModel.storyQuality.collectAsState()
     ChipRow {
         PanelChip("Estabilizar", live.stabilization, enabled = live.stabilizationSupported) {
             viewModel.setStabilization(!live.stabilization)
@@ -455,24 +458,65 @@ private fun MorePanel(
         PanelChip("Cuadrícula", grid) { onGrid(!grid) }
         PanelChip("Medidores", showMeters) { viewModel.setShowCameraMeters(!showMeters) }
     }
-    if (mode == ShootingMode.CLUB_PRO) {
-        PanelLabel("Discoteca Pro")
-        ChipRow {
-            PanelChip("25 fps · cine", proFps == 25, enabled = !recording) { viewModel.setProFps(25) }
-            PanelChip("50 fps · fluido", proFps == 50, enabled = !recording) { viewModel.setProFps(50) }
+}
+
+/**
+ * Everything about the file, chosen right in the camera: resolution, frame rate, codec, one file
+ * or parts, and the audio set. Changes reopen the camera at once (not while recording).
+ */
+@Composable
+private fun QualityPanel(live: LiveStreamState, viewModel: MainViewModel, story: Boolean, recording: Boolean) {
+    val mode by viewModel.shootingMode.collectAsState()
+    val proFps by viewModel.proFps.collectAsState()
+    val phoneFps by viewModel.phoneVideoFps.collectAsState()
+    val hevc by viewModel.hevcVideo.collectAsState()
+    val split by viewModel.splitVideo.collectAsState()
+    val setAudio by viewModel.recordSetAudio.collectAsState()
+    val localQuality by viewModel.localQuality.collectAsState()
+    val storyQuality by viewModel.storyQuality.collectAsState()
+    val editable = !recording && live.status == LiveStreamStatus.LIVE
+    PanelLabel("Resolución")
+    ChipRow {
+        if (story) {
+            PanelChip("1080×1920", storyQuality == 1080, enabled = editable) { viewModel.setStoryQuality(1080) }
+            PanelChip("4K", storyQuality == 2160, enabled = editable) { viewModel.setStoryQuality(2160) }
+        } else {
+            PanelChip("4K", localQuality == 2160, enabled = editable) { viewModel.setLocalQuality(2160) }
+            PanelChip("1080p", localQuality == 1080, enabled = editable) { viewModel.setLocalQuality(1080) }
+            PanelChip("720p", localQuality == 720, enabled = editable) { viewModel.setLocalQuality(720) }
         }
     }
-    if (story) {
-        PanelLabel("Calidad de la historia")
-        ChipRow {
-            PanelChip("1080×1920", storyQuality == 1080, enabled = !recording) { viewModel.setStoryQuality(1080) }
-            PanelChip("4K", storyQuality == 2160, enabled = !recording) { viewModel.setStoryQuality(2160) }
+    PanelLabel("Imágenes por segundo")
+    ChipRow {
+        when (mode) {
+            ShootingMode.NORMAL -> if (story) {
+                PanelChip("60 fps", true, enabled = false) {}
+            } else {
+                PanelChip("30 fps", phoneFps == 30, enabled = editable) { viewModel.setPhoneVideoFps(30) }
+                PanelChip("60 fps", phoneFps == 60, enabled = editable) { viewModel.setPhoneVideoFps(60) }
+            }
+            ShootingMode.CLUB_QUICK -> PanelChip("50 fps · sin parpadeo", true, enabled = false) {}
+            ShootingMode.CLUB_PRO -> {
+                PanelChip("25 fps · cine", proFps == 25, enabled = editable) { viewModel.setProFps(25) }
+                PanelChip("50 fps · fluido", proFps == 50, enabled = editable) { viewModel.setProFps(50) }
+            }
         }
-    } else {
+    }
+    if (!story) {
         PanelLabel("Códec")
         ChipRow {
-            PanelChip("HEVC", hevc, enabled = !recording) { viewModel.setHevcVideo(true) }
-            PanelChip("H.264", !hevc, enabled = !recording) { viewModel.setHevcVideo(false) }
+            PanelChip("HEVC", hevc, enabled = editable) { viewModel.setHevcVideo(true) }
+            PanelChip("H.264", !hevc, enabled = editable) { viewModel.setHevcVideo(false) }
+        }
+        PanelLabel("Archivo")
+        ChipRow {
+            PanelChip("Completo", !split, enabled = editable) { viewModel.setSplitVideo(false) }
+            PanelChip("Partes de 10 min", split, enabled = editable) { viewModel.setSplitVideo(true) }
+        }
+        PanelLabel("Audio del set (sin pérdidas, aparte)")
+        ChipRow {
+            PanelChip("Grabar también", setAudio, enabled = !recording) { viewModel.setRecordSetAudio(true) }
+            PanelChip("Solo vídeo", !setAudio, enabled = !recording) { viewModel.setRecordSetAudio(false) }
         }
     }
 }

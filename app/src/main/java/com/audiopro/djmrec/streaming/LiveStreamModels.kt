@@ -172,6 +172,10 @@ data class LiveStreamState(
     val exposureCompensationRange: ClosedFloatingPointRange<Float>? = null,
     /** Video codec of this session: "HEVC" or "H.264". */
     val videoCodecLabel: String = "H.264",
+    /** Recorded resolution of this session: "4K", "1080p"... */
+    val videoSizeLabel: String = "",
+    /** White balance as shown: "AWB", "3800K", or "≈4000K" when a preset stands in. */
+    val whiteBalanceLabel: String = "AWB",
     /** Tap-to-focus point in frame coordinates (0..1), shown as a ring; null when none. */
     val focusPoint: Pair<Float, Float>? = null,
     /** Fixed shutter + ISO chosen by the user; null while the camera sets exposure itself. */

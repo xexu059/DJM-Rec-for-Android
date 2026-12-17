@@ -170,12 +170,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setSplitVideo(split: Boolean) {
         prefs.edit().putBoolean("split_video", split).apply()
         splitVideo.value = split
+        if (!instagramStoryMode.value) restartCamera { it.copy(splitVideo = split) }
     }
 
     fun setPhoneVideoFps(fps: Int) {
         val value = if (fps >= 60) 60 else 30
         prefs.edit().putInt("phone_video_fps", value).apply()
         phoneVideoFps.value = value
+        if (shootingMode.value == ShootingMode.NORMAL) restartCamera { withCameraPrefs(it, instagramStoryMode.value) }
     }
 
     private val _onboardingComplete = MutableStateFlow(prefs.getBoolean(KEY_ONBOARDING_COMPLETE, false))
@@ -967,7 +969,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Switches the preview between vertical and horizontal video. */
     fun toggleCameraOrientation() {
+        val current = lastLiveConfig ?: return
+        if (!instagramStoryMode.value) prefs.edit().putBoolean("camera_portrait", !current.portrait).apply()
         restartCamera { it.copy(portrait = !it.portrait) }
+    }
+
+    // ── Phone video opened in one tap, like the Instagram Story camera ─────────────────────
+    /** Resolution of phone video: 2160 (4K), 1080 or 720. */
+    val localQuality = MutableStateFlow(prefs.getInt("local_quality", 2160).let {
+        if (it == 1080 || it == 720) it else 2160
+    })
+    /** Also record the lossless audio set together with each clip. */
+    val recordSetAudio = MutableStateFlow(prefs.getBoolean("camera_record_audio", true))
+
+    private fun qualityFor(height: Int): LiveStreamQuality = when (height) {
+        720 -> LiveStreamQuality.P720
+        1080 -> LiveStreamQuality.P1080
+        else -> LiveStreamQuality.P2160
+    }
+
+    /** Phone-video camera with the saved setup, opened as a preview. */
+    fun localVideoConfig(): LiveStreamConfig = withCameraPrefs(
+        LiveStreamConfig(
+            platform = LivePlatform.LOCAL,
+            serverUrl = "",
+            streamKey = "",
+            videoMode = if (prefs.getBoolean("camera_front", false)) LiveVideoMode.FRONT_CAMERA
+                else LiveVideoMode.BACK_CAMERA,
+            portrait = prefs.getBoolean("camera_portrait", true),
+            quality = qualityFor(localQuality.value),
+            recordVideo = true,
+            alsoRecordAudio = recordSetAudio.value
+        )
+    )
+
+    fun setLocalQuality(height: Int) {
+        val value = if (height == 1080 || height == 720) height else 2160
+        prefs.edit().putInt("local_quality", value).apply()
+        localQuality.value = value
+        if (!instagramStoryMode.value) restartCamera { it.copy(quality = qualityFor(value)) }
+    }
+
+    fun setRecordSetAudio(enabled: Boolean) {
+        prefs.edit().putBoolean("camera_record_audio", enabled).apply()
+        recordSetAudio.value = enabled
+        // Read when a clip starts; no camera restart needed.
+        if (!instagramStoryMode.value) lastLiveConfig = lastLiveConfig?.copy(alsoRecordAudio = enabled)
     }
 
     fun setWhiteBalance(kelvin: Int?) {
@@ -1174,7 +1221,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         livePreview = null
     }
 
-    fun switchLiveCamera() = boundService?.switchLiveCamera()
+    /** Switches rear/front camera; a later restart (mode, quality...) keeps the chosen one. */
+    fun switchLiveCamera() {
+        val current = lastLiveConfig
+        if (current != null && current.videoMode != LiveVideoMode.ARTWORK) {
+            val front = current.videoMode != LiveVideoMode.FRONT_CAMERA
+            lastLiveConfig = current.copy(videoMode = if (front) LiveVideoMode.FRONT_CAMERA else LiveVideoMode.BACK_CAMERA)
+            if (current.platform == LivePlatform.LOCAL && !instagramStoryMode.value) {
+                prefs.edit().putBoolean("camera_front", front).apply()
+            }
+        }
+        boundService?.switchLiveCamera()
+    }
 
     private fun sendCommand(action: String) {
         val context = getApplication<Application>()

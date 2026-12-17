@@ -70,6 +70,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
 
     @Volatile
     private var stream: RtmpStream? = null
+    @Volatile
     private var config: LiveStreamConfig? = null
     private var previewView: SurfaceView? = null
     @Volatile
@@ -156,7 +157,14 @@ class LiveStreamController(context: Context) : ConnectChecker {
             reject("Elige la cámara trasera o la frontal para grabar vídeo", config.platform, config.videoMode)
             return
         }
-        if (_state.value.isActive) return
+        if (_state.value.isActive) {
+            // A phone-video preview may be replaced (new mode, quality, orientation...): the
+            // camera reopens with the new setup. Never while recording, never for a stream.
+            val current = this.config
+            val replaceable = current != null && !current.streams && !config.streams &&
+                !_state.value.recordingVideo
+            if (!replaceable) return
+        }
         _state.value = LiveStreamState(
             LiveStreamStatus.PREPARING,
             "Preparando los codificadores AAC y H.264",
@@ -621,9 +629,19 @@ class LiveStreamController(context: Context) : ConnectChecker {
             }
         }.getOrDefault(false)
         if (applied) {
+            // Without exact kelvin the readout names the preset really in use.
+            val label = when {
+                kelvin == null -> "AWB"
+                cct != null -> "${kelvin}K"
+                kelvin < 2950 -> "≈2850K"
+                kelvin < 3500 -> "≈3000K"
+                kelvin < 4800 -> "≈4000K"
+                kelvin < 6000 -> "≈5500K"
+                else -> "≈6500K"
+            }
             _state.update {
                 it.copy(whiteBalanceKelvin = kelvin, whiteBalanceExact = kelvin != null && cct != null,
-                    cameraLocks = it.cameraLocks.copy(whiteBalance = false))
+                    whiteBalanceLabel = label, cameraLocks = it.cameraLocks.copy(whiteBalance = false))
             }
         }
         return applied
@@ -819,7 +837,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
                 if (!done && left > 0) attempt(left - 1)
             }, 400L)
         }
-        attempt(6)
+        attempt(12)
     }
 
     /** Called per captured frame: publishes ISO, shutter and the real frame rate once a second. */
@@ -1269,7 +1287,7 @@ class LiveStreamController(context: Context) : ConnectChecker {
                             cameraLocks = CameraLocks(), manualExposure = null, backgroundBlur = false,
                             stabilizationSupported = stabilization, stabilization = false,
                             cameraFps = if (config?.shootingMode == ShootingMode.CLUB_PRO) targetFps else cameraFps,
-                            whiteBalanceKelvin = null, whiteBalanceExact = false,
+                            whiteBalanceKelvin = null, whiteBalanceExact = false, whiteBalanceLabel = "AWB",
                             exposureCompensationEv = 0f, exposureCompensationRange = evRange, focusPoint = null)
                     }
                     config?.shootingMode?.let { applyShootingMode(it) }
@@ -1360,7 +1378,15 @@ class LiveStreamController(context: Context) : ConnectChecker {
         if (prepared) {
             cameraOutputSize = android.util.Size(profile.sourceWidth, profile.sourceHeight)
             val label = if (codec == VideoCodec.H265) "HEVC" else "H.264"
-            _state.update { it.copy(videoCodecLabel = label) }
+            val shortSide = minOf(profile.sourceWidth, profile.sourceHeight)
+            val sizeLabel = when {
+                shortSide >= 2160 -> "4K"
+                shortSide >= 1440 -> "1440p"
+                shortSide >= 1080 -> "1080p"
+                shortSide >= 720 -> "720p"
+                else -> "${shortSide}p"
+            }
+            _state.update { it.copy(videoCodecLabel = label, videoSizeLabel = sizeLabel) }
             Log.i(
                 TAG,
                 "$label output ${profile.encodedWidth}x${profile.encodedHeight} at ${videoFps(config)}fps " +
