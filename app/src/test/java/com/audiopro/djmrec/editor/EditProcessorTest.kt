@@ -80,6 +80,27 @@ class EditProcessorTest {
     }
 
     @Test
+    fun cutRemovesTheStretchAndJoinsTheRest() {
+        val rate = 1_000
+        val source = DoubleArray(10_000 * 2) { i -> (i / 2) / 100_000.0 }
+        val processor = EditProcessor(rate, 2,
+            EditSettings(cuts = listOf(EditCut(2_000, 3_000))), 0.0, 10_000)
+        val out = mutableListOf<Double>()
+        val collect: (DoubleArray, Int) -> Unit = { buffer, count -> for (i in 0 until count * 2) out += buffer[i] }
+        var offset = 0
+        while (offset < 10_000) {
+            val count = minOf(777, 10_000 - offset)
+            processor.process(source.copyOfRange(offset * 2, (offset + count) * 2), count, collect)
+            offset += count
+        }
+        processor.finish(collect)
+        assertEquals(9_000, out.size / 2)
+        assertEquals(1_989 / 100_000.0, out[1_989 * 2], 1e-12) // untouched before the join fade
+        assertEquals(3_010 / 100_000.0, out[2_010 * 2], 1e-12) // the set continues after the cut
+        assertTrue(out[2_000 * 2] < 3_000 / 100_000.0, "the join fades in")
+    }
+
+    @Test
     fun normalizationGainIsBounded() {
         assertEquals(9.0, EditMath.normalizationGainDb(-23.0, -14.0), 1e-9)
         assertEquals(EditMath.MAX_BOOST_DB, EditMath.normalizationGainDb(-60.0, -14.0), 1e-9)
