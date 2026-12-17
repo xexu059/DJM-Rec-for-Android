@@ -33,7 +33,7 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable
-fun LibraryScreen(onBack: (() -> Unit)? = null) {
+fun LibraryScreen(onBack: (() -> Unit)? = null, viewModel: MainViewModel? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
@@ -73,6 +73,22 @@ fun LibraryScreen(onBack: (() -> Unit)? = null) {
             .onSuccess { recordings = it }.onFailure { error = it.message ?: "No se pudieron cargar las grabaciones. Revisa el permiso de almacenamiento y actualiza." }
         loading = false
     }
+    fun openEditor(recording: LibraryRecording, mastering: Boolean) {
+        selected = selected?.takeUnless { it.uri == recording.uri }
+        SetEditor.openInMastering = mastering
+        editing = recording
+    }
+    // "Masterizar ahora" after a set: open it in the editor as soon as it is in the list.
+    val masterRequest = viewModel?.masterRequest?.collectAsState()?.value
+    LaunchedEffect(masterRequest, recordings) {
+        val uri = masterRequest ?: return@LaunchedEffect
+        // Same MediaStore item even if the volume name in the address differs.
+        val match = recordings.firstOrNull {
+            it.uri == uri || (it.uri.authority == uri.authority && it.uri.lastPathSegment == uri.lastPathSegment)
+        } ?: return@LaunchedEffect
+        viewModel?.masterRequest?.value = null
+        openEditor(match, mastering = true)
+    }
     DisposableEffect(Unit) {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) { refresh++ }
@@ -82,50 +98,47 @@ fun LibraryScreen(onBack: (() -> Unit)? = null) {
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Tus grabaciones", style = MaterialTheme.typography.headlineSmall)
-                Text("${recordings.size} grabaciones / ${sizeLabel(recordings.sumOf { it.size })}", color = TextSecondary,
-                    style = MaterialTheme.typography.bodySmall)
-            }
-            IconButton(onClick = { refresh++ }) { Icon(Icons.Default.Refresh, "Actualizar sets") }
+            Text("${recordings.size} SETS  ·  ${sizeLabel(recordings.sumOf { it.size })}", color = TextSecondary,
+                style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+            IconButton(onClick = { refresh++ }) { Icon(Icons.Default.Refresh, "Actualizar sets", tint = TextSecondary) }
         }
-        OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-            placeholder = { Text("Buscar grabaciones") }, leadingIcon = { Icon(Icons.Default.Search, null) })
+        if (recordings.size > 5 || query.isNotEmpty()) OutlinedTextField(query, { query = it },
+            modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(8.dp),
+            placeholder = { Text("Buscar") }, leadingIcon = { Icon(Icons.Default.Search, null, tint = TextSecondary) })
         if (busy || loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         val visible = recordings.filter { it.displayName.contains(query, ignoreCase = true) }
         if (visible.isEmpty() && !loading) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text(if (query.isBlank()) "Aquí aparecerán tus grabaciones.\nLas que están en curso no se muestran."
-                    else "No hay grabaciones que coincidan", color = TextSecondary)
+                Text(if (query.isBlank()) "Aún no hay sets" else "Sin resultados", color = TextSecondary,
+                    style = MaterialTheme.typography.bodyMedium)
             }
         } else LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
             items(visible, key = { it.uri.toString() }) { recording ->
                 var menu by remember { mutableStateOf(false) }
-                Surface(shape = RoundedCornerShape(16.dp), color = SurfaceDark) {
-                    Row(Modifier.fillMaxWidth().clickable { selected = recording }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.GraphicEq, null, Modifier.size(28.dp), tint = AccentGreen)
-                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text(recording.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${recording.extension.uppercase()} / ${elapsedText(recording.duration)} / ${sizeLabel(recording.size)}",
-                                style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                Surface(shape = RoundedCornerShape(10.dp), color = SurfaceDark) {
+                    Row(Modifier.fillMaxWidth().clickable { selected = recording }.padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(end = 4.dp)) {
+                            Text(recording.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodyLarge)
+                            Text("${recording.extension.uppercase()}  ·  ${elapsedText(recording.duration)}  ·  ${sizeLabel(recording.size)}",
+                                style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        }
+                        IconButton(onClick = { openEditor(recording, mastering = true) }, enabled = !busy) {
+                            Icon(Icons.Default.AutoAwesome, "Masterizar ${recording.title}", tint = AccentOrange)
+                        }
+                        IconButton(onClick = { share(recording) }) {
+                            Icon(Icons.Default.Share, "Compartir ${recording.title}", tint = TextSecondary)
                         }
                         Box {
-                            IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Acciones para ${recording.title}") }
+                            IconButton(onClick = { menu = true }) {
+                                Icon(Icons.Default.MoreVert, "Más acciones para ${recording.title}", tint = TextSecondary)
+                            }
                             DropdownMenu(menu, { menu = false }) {
-                                DropdownMenuItem(text = { Text("Reproducir") }, onClick = { menu = false; selected = recording })
-                                DropdownMenuItem(text = { Text("Masterizar") }, enabled = !busy, onClick = {
+                                DropdownMenuItem(text = { Text("Recortar y fundidos") }, enabled = !busy, onClick = {
                                     menu = false
-                                    selected = selected?.takeUnless { it.uri == recording.uri }
-                                    SetEditor.openInMastering = true
-                                    editing = recording
+                                    openEditor(recording, mastering = false)
                                 })
-                                DropdownMenuItem(text = { Text("Editar: recortar, fundidos, volumen") }, enabled = !busy, onClick = {
-                                    menu = false
-                                    selected = selected?.takeUnless { it.uri == recording.uri }
-                                    SetEditor.openInMastering = false
-                                    editing = recording
-                                })
-                                DropdownMenuItem(text = { Text("Compartir") }, onClick = { menu = false; share(recording) })
                                 DropdownMenuItem(text = { Text("Exportar una copia") }, enabled = !busy, onClick = { menu = false; exportTarget = recording; export.launch(recording.displayName) })
                                 DropdownMenuItem(text = { Text("Renombrar") }, enabled = !busy, onClick = { menu = false; rename = recording; renameText = recording.title })
                                 DropdownMenuItem(text = { Text("Borrar", color = AccentRed) }, enabled = !busy, onClick = { menu = false; delete = recording })

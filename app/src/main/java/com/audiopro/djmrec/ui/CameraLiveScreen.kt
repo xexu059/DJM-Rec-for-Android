@@ -37,13 +37,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.audiopro.djmrec.ui.theme.AppFont
 import com.audiopro.djmrec.audio.RecordingState
 import com.audiopro.djmrec.streaming.LivePlatform
 import com.audiopro.djmrec.streaming.LiveStreamState
@@ -164,7 +164,7 @@ fun CameraLiveScreen(viewModel: MainViewModel) {
                             else -> live.startedAtMillis
                         }
                         Text(cameraTime(if (since > 0) now - since else 0),
-                            fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelMedium)
+                            fontFamily = AppFont, style = MaterialTheme.typography.labelMedium)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -211,7 +211,7 @@ fun CameraLiveScreen(viewModel: MainViewModel) {
                         is RecordingState.Recording -> "REC ${cameraTime(elapsed)}"
                         is RecordingState.Paused -> "Grabación en pausa · ${cameraTime(elapsed)}"
                         else -> if (live.localOnly) "Solo vídeo · grabación de audio apagada" else "Solo emisión · grabación en el móvil apagada"
-                    }, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelLarge)
+                    }, fontFamily = AppFont, style = MaterialTheme.typography.labelLarge)
                     Text("ganancia ${if (gain > 0) "+" else ""}$gain dB · " +
                         if (live.localOnly) "${live.cameraFps} fps"
                         else "${live.bitrateBitsPerSecond / 1000} kbps" + if (live.recordingVideo) " · guardando vídeo" else "",
@@ -457,7 +457,7 @@ internal fun ManualExposureControls(manual: ManualExposure, range: ManualExposur
     val shownIso = (range.isoMin * (range.isoMax.toFloat() / range.isoMin).pow(position)).roundToInt()
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("ISO $shownIso", style = MaterialTheme.typography.labelMedium,
-            fontFamily = FontFamily.Monospace, modifier = Modifier.widthIn(min = 72.dp))
+            fontFamily = AppFont, modifier = Modifier.widthIn(min = 72.dp))
         Slider(
             value = position,
             onValueChange = {

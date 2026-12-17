@@ -16,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -315,6 +316,7 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
     /** Opens the camera straight away: phone video, or an Instagram Story when [story]. */
     fun openCamera(story: Boolean) {
         viewModel.consumeStoryError()
+        viewModel.rememberCameraTarget(story)
         val config = if (story) viewModel.instagramStoryConfig() else viewModel.localVideoConfig()
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) !=
             PackageManager.PERMISSION_GRANTED) {
@@ -322,6 +324,19 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
             pendingInstagramStory = story
             cameraPermission.launch(Manifest.permission.CAMERA)
         } else viewModel.startLiveStream(config, instagramStory = story)
+    }
+
+    // Tapping the Cámara tab goes straight into the camera, the way it was last used.
+    val openRequest by viewModel.cameraOpenRequest.collectAsState()
+    LaunchedEffect(openRequest) {
+        if (!openRequest) return@LaunchedEffect
+        viewModel.cameraOpenRequest.value = false
+        val setRecording = recordingState is RecordingState.Recording || recordingState is RecordingState.Paused
+        when {
+            liveState.isActive && liveState.usesCamera -> viewModel.cameraConsoleOpen.value = true
+            !liveState.isActive && !setRecording && !showStreamWizard &&
+                youtubeBroadcast.status != YouTubeBroadcastStatus.INTERRUPTED -> openCamera(viewModel.lastCameraStory)
+        }
     }
 
     if (liveState.isActive && liveState.usesCamera && viewModel.cameraConsoleOpen.value) {
@@ -436,7 +451,7 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
                 OutlinedButton(onClick = { showStreamWizard = !showStreamWizard },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                     Icon(Icons.Default.LiveTv, null)
-                    Text(if (showStreamWizard) "  Ocultar directo" else "  Emitir en directo")
+                    Text(if (showStreamWizard) "  Cerrar directo" else "  Directo")
                 }
                 if (showStreamWizard) {
                     Text("Comparte tu sesión", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -1024,22 +1039,26 @@ private fun LiveStatusCard(liveState: LiveStreamState, captureReady: Boolean) {
 @Composable
 private fun CameraShortcutCard(viewModel: MainViewModel, onVideo: () -> Unit, onStory: () -> Unit) {
     val storyError by viewModel.storyError.collectAsState()
-    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Cámara", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text("Con el audio de tu mesa. Calidad, modo y filtros, dentro de la cámara.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = onVideo, modifier = Modifier.weight(1f).heightIn(min = 64.dp)) {
-                    Icon(Icons.Default.Videocam, null)
-                    Text("  Vídeo")
-                }
-                Button(onClick = onStory, modifier = Modifier.weight(1f).heightIn(min = 64.dp)) {
-                    Icon(Icons.Default.Share, null)
-                    Text("  Historia")
-                }
-            }
-            storyError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AccentAmber) }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CameraTile("Vídeo", "4K · audio de la mesa", Icons.Default.Videocam, Modifier.weight(1f), onVideo)
+            CameraTile("Historia", "Directo a Instagram", Icons.Default.Share, Modifier.weight(1f), onStory)
+        }
+        storyError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AccentAmber) }
+    }
+}
+
+@Composable
+private fun CameraTile(title: String, detail: String, icon: androidx.compose.ui.graphics.vector.ImageVector,
+                       modifier: Modifier, onClick: () -> Unit) {
+    Surface(modifier = modifier.heightIn(min = 132.dp), shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.fillMaxWidth().heightIn(min = 132.dp).clickable(onClick = onClick).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.height(36.dp))
+            Text(title.uppercase(), style = MaterialTheme.typography.titleMedium)
+            Text(detail, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

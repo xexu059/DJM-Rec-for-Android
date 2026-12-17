@@ -2,6 +2,7 @@ package com.audiopro.djmrec.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -16,12 +17,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -98,12 +99,9 @@ fun RecorderScreen(viewModel: MainViewModel, onOpenLibrary: () -> Unit = {}) {
                     ?: "Entrada de audio USB", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
             }
             IconButton(onClick = { powerSave = true }) {
-                Icon(Icons.Default.BatterySaver, "Modo ahorro de energía")
+                Icon(Icons.Default.BatterySaver, "Modo ahorro de energía", tint = TextSecondary)
             }
-            IconButton(onClick = { inputsOpen = true }) {
-                Icon(Icons.Default.Usb, "Elegir entrada de audio")
-            }
-            FilledTonalIconButton(onClick = { setupOpen = true }) { Icon(Icons.Default.Tune, "Configuración de grabación") }
+            IconButton(onClick = { setupOpen = true }) { Icon(Icons.Default.Tune, "Configuración de grabación") }
         }
     }
     val signalPanel: @Composable () -> Unit = {
@@ -144,7 +142,11 @@ fun RecorderScreen(viewModel: MainViewModel, onOpenLibrary: () -> Unit = {}) {
     }
     val transport: @Composable (Boolean) -> Unit = { compact ->
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!compact) {
+        val attention = saving || state is RecordingState.Error ||
+            (active && (levels.left.isClipping || levels.right.isClipping || limiterReduction >= 3f)) ||
+            health.level == RecordingHealthLevel.LOW_BATTERY || health.level == RecordingHealthLevel.OVERHEATING
+        // Only speaks up when something needs attention; otherwise the meters say it all.
+        if (!compact && (attention || device == null)) {
             val message = when {
                 saving -> "Terminando tu grabación..."
                 state is RecordingState.Error -> (state as RecordingState.Error).message
@@ -158,9 +160,6 @@ fun RecorderScreen(viewModel: MainViewModel, onOpenLibrary: () -> Unit = {}) {
                 device == null -> connectionNotice ?: "Conecta la mesa, permite el acceso USB y comprueba la señal"
                 else -> health.message
             }
-            val attention = saving || state is RecordingState.Error ||
-                (active && (levels.left.isClipping || levels.right.isClipping || limiterReduction >= 3f)) ||
-                health.level == RecordingHealthLevel.LOW_BATTERY || health.level == RecordingHealthLevel.OVERHEATING
             Surface(shape = RoundedCornerShape(14.dp), color = SurfaceVariantDark.copy(alpha = 0.5f)) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { detailsOpen = true }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -174,41 +173,55 @@ fun RecorderScreen(viewModel: MainViewModel, onOpenLibrary: () -> Unit = {}) {
                 }
             }
         }
-        Column {
-            Text(elapsedText(elapsed), style = MaterialTheme.typography.headlineLarge.copy(fontFamily = FontFamily.Monospace))
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(elapsedText(elapsed), style = MaterialTheme.typography.displaySmall,
+                color = if (state is RecordingState.Recording) TextPrimary else TextSecondary)
             val armedTracks = if (multitrackActive) multitrackTracks.count { it.armed } else 0
-            Text("${format.name} / ${if (gain > 0) "+" else ""}$gain dB" +
-                if (armedTracks > 0) " / +$armedTracks pista${if (armedTracks == 1) "" else "s"}" else "",
-                style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+            Text("${format.name}  ·  ${if (gain > 0) "+" else ""}$gain dB" +
+                if (armedTracks > 0) "  ·  +$armedTracks pista${if (armedTracks == 1) "" else "s"}" else "",
+                style = MaterialTheme.typography.labelSmall, color = TextSecondary)
         }
-        val reducedMotion = rememberReducedMotion()
-        AnimatedContent(
-            targetState = active,
-            transitionSpec = { DjmRecMotion.fadeTransform(reduced = reducedMotion) },
-            label = "transport"
-        ) { transportActive ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (transportActive) {
-                OutlinedButton(onClick = { if (state is RecordingState.Paused) viewModel.resumeRecording() else viewModel.pauseRecording() },
-                    enabled = !saving, modifier = Modifier.weight(1f).heightIn(min = 56.dp)) {
-                    Icon(if (state is RecordingState.Paused) Icons.Default.PlayArrow else Icons.Default.Pause, null)
-                    Text(if (state is RecordingState.Paused) "Reanudar" else "Pausa")
-                }
-                Button(onClick = { if (confirmStop) stopPrompt = true else viewModel.stopRecording() }, enabled = !saving,
-                    modifier = Modifier.weight(1f).heightIn(min = 56.dp)) {
-                    if (saving) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Icon(Icons.Default.Stop, null)
-                    Text(if (saving) " Guardando" else " Guardar set")
-                }
-            } else {
-                Button(onClick = viewModel::startRecording, enabled = device != null && state !is RecordingState.Preparing && !saving,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentRed, contentColor = BackgroundDark)) {
-                    if (state is RecordingState.Preparing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    else Icon(Icons.Default.FiberManualRecord, null)
-                    Text(if (state is RecordingState.Preparing) " Preparando entrada" else " Grabar set", fontWeight = FontWeight.Bold)
+        // Transport like a deck: pause on the left, the big record/stop key in the middle.
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                if (active) OutlinedIconButton(
+                    onClick = { if (state is RecordingState.Paused) viewModel.resumeRecording() else viewModel.pauseRecording() },
+                    enabled = !saving, modifier = Modifier.size(56.dp)
+                ) {
+                    Icon(if (state is RecordingState.Paused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                        if (state is RecordingState.Paused) "Reanudar" else "Pausa")
                 }
             }
-        }
+            val canStart = device != null && state !is RecordingState.Preparing && !saving
+            Box(
+                Modifier.size(84.dp).clip(CircleShape)
+                    .border(3.dp, if (active || canStart) TextPrimary else TextSecondary.copy(alpha = 0.4f), CircleShape)
+                    .clickable(enabled = if (active) !saving else canStart) {
+                        if (active) { if (confirmStop) stopPrompt = true else viewModel.stopRecording() }
+                        else viewModel.startRecording()
+                    }
+                    .semantics { contentDescription = if (active) "Guardar set" else "Grabar set" },
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    saving || state is RecordingState.Preparing ->
+                        CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp, color = TextPrimary)
+                    active -> Box(Modifier.size(30.dp).clip(RoundedCornerShape(4.dp)).background(AccentRed))
+                    else -> Box(Modifier.size(64.dp).clip(CircleShape)
+                        .background(if (canStart) AccentRed else AccentRed.copy(alpha = 0.35f)))
+                }
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Text(
+                    when {
+                        saving -> "GUARDANDO"
+                        active -> "PARAR"
+                        device == null -> "SIN MESA"
+                        else -> "GRABAR"
+                    },
+                    style = MaterialTheme.typography.labelSmall, color = TextSecondary
+                )
+            }
         }
         }
     }
@@ -260,8 +273,12 @@ fun RecorderScreen(viewModel: MainViewModel, onOpenLibrary: () -> Unit = {}) {
                         "${recording.tracksSaved} archivo${if (recording.tracksSaved == 1) "" else "s"} de pista: $it"
                     }).joinToString("\n\n"))
             },
-            confirmButton = { TextButton(onClick = { viewModel.dismissSavedRecording(); onOpenLibrary() }) { Text("Abrir sets") } },
-            dismissButton = { TextButton(onClick = viewModel::dismissSavedRecording) { Text("Hecho") } })
+            confirmButton = { TextButton(onClick = {
+                viewModel.masterRequest.value = recording.uri
+                viewModel.dismissSavedRecording()
+                onOpenLibrary()
+            }) { Text("Masterizar ahora") } },
+            dismissButton = { TextButton(onClick = viewModel::dismissSavedRecording) { Text("Más tarde") } })
     }
 }
 

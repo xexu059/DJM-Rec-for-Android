@@ -60,10 +60,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.audiopro.djmrec.ui.theme.AppFont
 import com.audiopro.djmrec.audio.ChannelLevel
 import com.audiopro.djmrec.audio.RecordingState
 import com.audiopro.djmrec.audio.StereoLevels
@@ -255,7 +255,7 @@ private fun TrackRow(
                 ArmControl(track, number, recording, locked, onArm)
                 Column(Modifier.weight(1f)) {
                     TrackTitle(track, number, showDropdown = false, enabled = !locked)
-                    Text(gainText, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    Text(gainText, style = MaterialTheme.typography.labelSmall.copy(fontFamily = AppFont),
                         color = TextSecondary, maxLines = 1,
                         modifier = Modifier.semantics { contentDescription = gainDescription })
                 }
@@ -338,7 +338,7 @@ private fun ArmControl(track: MultitrackTrack, number: Int, recording: Boolean, 
 @Composable
 private fun TrackTitle(track: MultitrackTrack, number: Int, showDropdown: Boolean, enabled: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("$number", style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+        Text("$number", style = MaterialTheme.typography.labelMedium.copy(fontFamily = AppFont),
             color = TextSecondary, modifier = Modifier.width(16.dp))
         Text(track.title, style = MaterialTheme.typography.titleSmall, color = TextPrimary,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
@@ -403,7 +403,7 @@ private fun GainChip(text: String, description: String, enabled: Boolean, onClic
         modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = description }
     ) {
         Box(Modifier.padding(horizontal = 8.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-            Text(text, style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
+            Text(text, style = MaterialTheme.typography.labelLarge.copy(fontFamily = AppFont),
                 color = if (enabled) TextPrimary else TextSecondary, maxLines = 1)
         }
     }
@@ -452,7 +452,7 @@ private fun TrackSheet(
             }
             Text("Ganancia", style = MaterialTheme.typography.titleSmall)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(formatGain(value), style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Monospace),
+                Text(formatGain(value), style = MaterialTheme.typography.headlineMedium.copy(fontFamily = AppFont),
                     modifier = Modifier.weight(1f))
                 TextButton(onClick = { value = 0f; onGain(0f, true) }, enabled = enabled) { Text("Volver a 0 dB") }
             }

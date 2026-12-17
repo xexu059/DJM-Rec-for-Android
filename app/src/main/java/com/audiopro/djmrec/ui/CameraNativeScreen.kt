@@ -40,7 +40,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -49,6 +48,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.audiopro.djmrec.ui.theme.AppFont
 import com.audiopro.djmrec.streaming.CameraFilter
 import com.audiopro.djmrec.streaming.LiveStreamState
 import com.audiopro.djmrec.streaming.LiveStreamStatus
@@ -183,7 +183,7 @@ fun CameraNativeScreen(viewModel: MainViewModel, live: LiveStreamState) {
             IconButton(onClick = ::close) { Icon(Icons.Default.Close, "Cerrar cámara", tint = Color.White) }
             Text(
                 cameraReadout(live),
-                color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 12.sp,
+                color = Color.White, fontFamily = AppFont, fontSize = 12.sp,
                 maxLines = 1, modifier = Modifier.weight(1f)
             )
             if (recording) {
@@ -191,10 +191,24 @@ fun CameraNativeScreen(viewModel: MainViewModel, live: LiveStreamState) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(AccentRed))
                     Text(cameraTime(if (since > 0) now - since else 0), color = Color.White,
-                        fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                        fontFamily = AppFont, fontWeight = FontWeight.Bold)
                 }
-            } else if (story) {
-                Text("HISTORIA", color = AccentOrange, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            } else {
+                // Same camera, two destinations: a phone video or an Instagram Story.
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    listOf(false to "VÍDEO", true to "HISTORIA").forEach { (target, label) ->
+                        val selected = story == target
+                        Text(
+                            label,
+                            color = if (selected) AccentOrange else Color.White.copy(alpha = 0.7f),
+                            fontSize = 12.sp, letterSpacing = 1.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier.clip(RoundedCornerShape(4.dp))
+                                .clickable(enabled = !selected && !busy) { viewModel.switchCameraTarget(target) }
+                                .padding(horizontal = 8.dp, vertical = 8.dp)
+                        )
+                    }
+                }
             }
         }
 

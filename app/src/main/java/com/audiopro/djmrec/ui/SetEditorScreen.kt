@@ -57,12 +57,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.audiopro.djmrec.ui.theme.AppFont
 import com.audiopro.djmrec.audio.RecordingFormat
 import com.audiopro.djmrec.editor.EditMath
 import com.audiopro.djmrec.editor.EditSettings
@@ -179,6 +179,8 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
     var mids by rememberSaveable(analysis) { mutableFloatStateOf(0f) }
     var treble by rememberSaveable(analysis) { mutableFloatStateOf(0f) }
     val tweaks = MasterTweaks(bass.toDouble(), mids.toDouble(), treble.toDouble())
+    // Two pages: the master first, trimming and fades second.
+    var page by rememberSaveable(analysis) { mutableStateOf(if (SetEditor.openInMastering) 0 else 1) }
     val exporting = state is EditorState.Exporting
     val keptMillis = (trimEnd - trimStart).roundToLong()
     // Loudness of the kept range comes from the analysis pass, so this is instant.
@@ -201,7 +203,20 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            EditorSection("Recortar") {
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("MÁSTER", "RECORTAR").forEachIndexed { index, label ->
+                    val on = page == index
+                    OutlinedButton(
+                        onClick = { page = index },
+                        modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, if (on) AccentOrange else TextSecondary.copy(alpha = 0.3f))
+                    ) {
+                        Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) AccentOrange else TextSecondary)
+                    }
+                }
+            }
+            if (page == 1) EditorSection("Recortar") {
                 OverviewWaveform(analysis, trimStart / duration, trimEnd / duration,
                     fadeIn / duration, fadeOut / duration)
                 RangeSlider(
@@ -228,16 +243,14 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
                         preview.toggle(PreviewFrom.END, max(trimStart.roundToLong(), end - PREVIEW_MILLIS), end)
                     }
                 }
-                Text("Las escuchas suenan como el original; fundidos y nivel se aplican al exportar.",
-                    style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             }
-            EditorSection("Fundidos") {
+            if (page == 1) EditorSection("Fundidos") {
                 val maxFadeIn = min(10_000f, keptMillis / 2f)
                 val maxFadeOut = min(30_000f, keptMillis / 2f)
                 SliderRow("Fundido de entrada", fadeIn.coerceAtMost(maxFadeIn), 0f..maxFadeIn, !exporting) { fadeIn = it }
                 SliderRow("Fundido de salida", fadeOut.coerceAtMost(maxFadeOut), 0f..maxFadeOut, !exporting) { fadeOut = it }
             }
-            EditorSection("Masterización") {
+            if (page == 0) EditorSection("Masterización") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = master == null, onClick = { master = null }, enabled = !exporting,
                         label = { Text("Sin máster") })
@@ -248,7 +261,7 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
                 }
                 val preset = master
                 if (preset == null) {
-                    Text("Se exporta tal cual, con el volumen que elijas abajo.",
+                    Text("Se exporta tal cual, con el volumen de la pestaña Recortar.",
                         style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                 } else {
                     Text(preset.hint, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
@@ -261,7 +274,7 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
                     TweakSlider("Agudos", treble, !exporting) { treble = it }
                 }
             }
-            if (master == null) EditorSection("Volumen") {
+            if (page == 1 && master == null) EditorSection("Volumen") {
                 Text(
                     measured?.let { String.format(Locale.US, "Selección: %.1f LUFS · pico %.1f dBFS", it, peakDb(analysis.samplePeak)) }
                         ?: "La selección está en silencio",
@@ -346,9 +359,9 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
 
 @Composable
 private fun EditorSection(title: String, content: @Composable () -> Unit) {
-    Surface(shape = RoundedCornerShape(20.dp), color = SurfaceDark) {
+    Surface(shape = RoundedCornerShape(10.dp), color = SurfaceDark) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(title.uppercase(), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
             content()
         }
     }
@@ -358,7 +371,7 @@ private fun EditorSection(title: String, content: @Composable () -> Unit) {
 private fun TimeLabel(label: String, millis: Long) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-        Text(elapsedText(millis), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelLarge)
+        Text(elapsedText(millis), fontFamily = AppFont, style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -369,7 +382,7 @@ private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRan
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, style = MaterialTheme.typography.bodyMedium)
             Text(if (value < 50f) "No" else String.format(Locale.US, "%.1f s", value / 1000f),
-                style = MaterialTheme.typography.labelLarge, fontFamily = FontFamily.Monospace)
+                style = MaterialTheme.typography.labelLarge, fontFamily = AppFont)
         }
         Slider(value, onChange, enabled = enabled && range.endInclusive > 0f,
             valueRange = 0f..max(range.endInclusive, 1f),

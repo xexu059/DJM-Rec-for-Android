@@ -7,22 +7,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.Coffee
-import androidx.compose.material.icons.filled.FiberManualRecord
-import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.LiveTv
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.RadioButtonChecked
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -40,16 +36,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import com.audiopro.djmrec.DjmRecApplication
 import com.audiopro.djmrec.audio.RecordingState
-import com.audiopro.djmrec.ui.theme.AccentGreen
 import com.audiopro.djmrec.ui.theme.AccentOrange
 import com.audiopro.djmrec.ui.theme.BackgroundDark
-import com.audiopro.djmrec.ui.theme.OutlineSubtle
-import com.audiopro.djmrec.ui.theme.SurfaceDark
 import com.audiopro.djmrec.ui.theme.TextPrimary
 import com.audiopro.djmrec.ui.theme.TextSecondary
 import com.audiopro.djmrec.ui.theme.DjmRecMotion
@@ -58,12 +53,15 @@ import com.audiopro.djmrec.update.AppUpdate
 import com.audiopro.djmrec.update.UpdateChecker
 
 private enum class Destination(val route: String, val label: String, val icon: ImageVector) {
-    RECORDING("record", "Grabar", Icons.Filled.FiberManualRecord),
-    LIVE("live", "Vídeo", Icons.Filled.Videocam),
-    RECORDINGS("recordings", "Grabaciones", Icons.Filled.LibraryMusic),
-    SETTINGS("settings", "Ajustes", Icons.Filled.Settings),
-    SUPPORT("support", "Ayuda y diagnóstico", Icons.Filled.BugReport)
+    RECORDING("record", "Grabar", Icons.Outlined.RadioButtonChecked),
+    LIVE("live", "Cámara", Icons.Outlined.Videocam),
+    RECORDINGS("recordings", "Sets", Icons.Outlined.LibraryMusic),
+    SETTINGS("settings", "Ajustes", Icons.Outlined.Settings),
+    SUPPORT("support", "Ayuda y diagnóstico", Icons.Outlined.BugReport)
 }
+
+/** The three places used while working; settings and help open from the gear. */
+private val TABS = listOf(Destination.RECORDING, Destination.LIVE, Destination.RECORDINGS)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -109,7 +107,7 @@ fun MainScreen(viewModel: MainViewModel) {
         )
     }
 
-    val mayPromptForUpdate = selectedDestination == Destination.SETTINGS && recoveryNotice == null &&
+    val mayPromptForUpdate = selectedDestination != Destination.LIVE && recoveryNotice == null &&
         recordingState !is RecordingState.Recording &&
         recordingState !is RecordingState.Paused &&
         recordingState !is RecordingState.Preparing
@@ -140,17 +138,21 @@ fun MainScreen(viewModel: MainViewModel) {
     Scaffold(
         containerColor = BackgroundDark,
         bottomBar = {
-            if (!chromeless) NavigationBar(containerColor = SurfaceDark, tonalElevation = 0.dp) {
-                listOf(Destination.RECORDING, Destination.LIVE, Destination.RECORDINGS, Destination.SETTINGS).forEach { dest ->
+            if (!chromeless) NavigationBar(containerColor = BackgroundDark, tonalElevation = 0.dp) {
+                TABS.forEach { dest ->
                     NavigationBarItem(
                         selected = selectedDestination == dest,
-                        onClick = { selectedDestination = dest },
+                        onClick = {
+                            // Tapping Cámara opens the camera straight away.
+                            if (dest == Destination.LIVE) viewModel.cameraOpenRequest.value = true
+                            selectedDestination = dest
+                        },
                         icon = { Icon(dest.icon, contentDescription = dest.label) },
-                        label = { Text(dest.label) },
+                        label = { Text(dest.label.uppercase(), style = MaterialTheme.typography.labelSmall) },
                         colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = BackgroundDark,
+                            selectedIconColor = AccentOrange,
                             selectedTextColor = AccentOrange,
-                            indicatorColor = AccentOrange,
+                            indicatorColor = Color.Transparent,
                             unselectedIconColor = TextSecondary,
                             unselectedTextColor = TextSecondary
                         )
@@ -160,37 +162,25 @@ fun MainScreen(viewModel: MainViewModel) {
         },
         topBar = {
             if (!chromeless) TopAppBar(
+                navigationIcon = {
+                    if (selectedDestination !in TABS) IconButton(onClick = {
+                        selectedDestination = if (selectedDestination == Destination.SUPPORT) Destination.SETTINGS
+                            else Destination.RECORDING
+                    }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = TextPrimary) }
+                },
                 title = {
                     Text(
-                        text = if (selectedDestination == Destination.RECORDING) "DJM REC" else selectedDestination.label,
+                        text = if (selectedDestination == Destination.RECORDING) "DJM REC" else selectedDestination.label.uppercase(),
+                        style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 0.18.em),
                         color = TextPrimary
                     )
                 },
                 actions = {
-                    var menuOpen by remember { mutableStateOf(false) }
-                    IconButton(onClick = { menuOpen = true }) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "Más opciones", tint = TextPrimary)
-                    }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Filled.BugReport, contentDescription = null, tint = TextSecondary) },
-                            text = { Text("Ayuda y diagnóstico") },
-                            onClick = { menuOpen = false; selectedDestination = Destination.SUPPORT }
-                        )
-                        HorizontalDivider(color = OutlineSubtle)
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Filled.Coffee, contentDescription = null, tint = TextSecondary) },
-                            text = { Text("Invítame a un café") },
-                            onClick = {
-                                menuOpen = false
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://buymeacoffee.com/p2gr"))
-                                )
-                            }
-                        )
+                    if (selectedDestination in TABS) IconButton(onClick = { selectedDestination = Destination.SETTINGS }) {
+                        Icon(Icons.Outlined.Settings, contentDescription = "Ajustes", tint = TextSecondary)
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = SurfaceDark)
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = BackgroundDark)
             )
         }
     ) { padding ->
@@ -211,8 +201,9 @@ fun MainScreen(viewModel: MainViewModel) {
                     when (destination) {
                         Destination.RECORDING -> RecorderScreen(viewModel = viewModel, onOpenLibrary = { selectedDestination = Destination.RECORDINGS })
                         Destination.LIVE -> LiveStreamScreen(viewModel = viewModel)
-                        Destination.RECORDINGS -> LibraryScreen(onBack = null)
-                        Destination.SETTINGS -> SettingsScreen(viewModel = viewModel)
+                        Destination.RECORDINGS -> LibraryScreen(onBack = null, viewModel = viewModel)
+                        Destination.SETTINGS -> SettingsScreen(viewModel = viewModel,
+                            onOpenSupport = { selectedDestination = Destination.SUPPORT })
                         Destination.SUPPORT -> DiagnosticsScreen()
                     }
                 }

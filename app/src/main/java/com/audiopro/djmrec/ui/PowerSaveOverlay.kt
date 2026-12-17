@@ -34,11 +34,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.audiopro.djmrec.ui.theme.AppFont
 import com.audiopro.djmrec.ui.theme.AccentRed
 import com.audiopro.djmrec.ui.theme.TextPrimary
 import com.audiopro.djmrec.ui.theme.TextSecondary
@@ -106,7 +106,7 @@ fun PowerSaveOverlay(
             )
             Text(
                 elapsedText(elapsedMillis),
-                style = MaterialTheme.typography.displaySmall.copy(fontFamily = FontFamily.Monospace),
+                style = MaterialTheme.typography.displaySmall.copy(fontFamily = AppFont),
                 color = TextPrimary
             )
             Text(

@@ -919,6 +919,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         story = true
     )
 
+    /** Set when the Cámara tab is tapped: the camera opens straight away. */
+    val cameraOpenRequest = MutableStateFlow(false)
+
+    /** Whether the camera last opened for an Instagram Story (it reopens the same way). */
+    val lastCameraStory: Boolean get() = prefs.getBoolean("camera_last_story", false)
+
+    fun rememberCameraTarget(story: Boolean) {
+        prefs.edit().putBoolean("camera_last_story", story).apply()
+    }
+
+    /** Switches the open preview between phone video and Instagram Story (never while recording). */
+    fun switchCameraTarget(story: Boolean) {
+        val live = _liveStreamState.value
+        if (story == instagramStoryMode.value || !live.isActive || !live.localOnly || live.recordingVideo) return
+        rememberCameraTarget(story)
+        consumeStoryError()
+        startLiveStream(if (story) instagramStoryConfig() else localVideoConfig(), instagramStory = story)
+    }
+
+    /** A set just saved that the user wants to master: Sets opens it in the editor. */
+    val masterRequest = MutableStateFlow<android.net.Uri?>(null)
+
     /** Restarts the open camera preview with a changed setup (never while recording). */
     private fun restartCamera(change: (LiveStreamConfig) -> LiveStreamConfig) {
         val current = lastLiveConfig ?: return
