@@ -27,6 +27,9 @@ class MasterPreview(private val context: Context, private val analysis: EditorAn
     private var plan: MasterPlan? = null
     @Volatile
     private var gainDb = 0.0
+    /** Removed stretches are skipped while listening, as in the export. */
+    @Volatile
+    var cuts: List<EditCut> = emptyList()
     @Volatile
     private var running = false
     private var thread: Thread? = null
@@ -93,9 +96,27 @@ class MasterPreview(private val context: Context, private val analysis: EditorAn
                 val step = 1.0 / (0.02 * rate)
                 var position = startFrame
                 while (running && position < endFrame) {
-                    val frames = decoder.read(source, BLOCK)
-                    if (frames <= 0) break
-                    toStereo(source, decoder.channels, dry, frames)
+                    val read = decoder.read(source, BLOCK)
+                    if (read <= 0) break
+                    toStereo(source, decoder.channels, dry, read)
+                    // Drop frames inside removed stretches.
+                    val activeCuts = cuts
+                    var frames = read
+                    if (activeCuts.isNotEmpty()) {
+                        frames = 0
+                        for (i in 0 until read) {
+                            val millis = (position + i) * 1000 / rate
+                            if (activeCuts.any { millis >= it.startMillis && millis < it.endMillis }) continue
+                            dry[frames * 2] = dry[i * 2]
+                            dry[frames * 2 + 1] = dry[i * 2 + 1]
+                            frames++
+                        }
+                    }
+                    if (frames == 0) {
+                        position += read
+                        _positionMillis.value = position * 1000 / rate
+                        continue
+                    }
                     val current = plan
                     if (current !== activePlan) {
                         activePlan = current
@@ -128,7 +149,7 @@ class MasterPreview(private val context: Context, private val analysis: EditorAn
                         if (activeChain != null) delayIndex = (delayIndex + 2) % delay.size
                     }
                     output.write(out, 0, frames * 2, AudioTrack.WRITE_BLOCKING)
-                    position += frames
+                    position += read
                     _positionMillis.value = position * 1000 / rate
                 }
             }

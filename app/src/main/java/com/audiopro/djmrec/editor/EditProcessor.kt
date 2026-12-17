@@ -22,8 +22,13 @@ data class EditSettings(
     val format: RecordingFormat = RecordingFormat.MP3,
     /** Mastering profile, or null to export without mastering. Its loudness replaces [targetLufs]. */
     val mastering: MasterPreset? = null,
-    val masterTweaks: MasterTweaks = MasterTweaks()
+    val masterTweaks: MasterTweaks = MasterTweaks(),
+    /** Stretches removed from inside the kept range (a mistake, a gap); the rest joins up. */
+    val cuts: List<EditCut> = emptyList()
 )
+
+/** A removed stretch of the set, [startMillis] to [endMillis]. */
+data class EditCut(val startMillis: Long, val endMillis: Long)
 
 object EditMath {
     /** Output never exceeds this peak (-1 dBFS), matching the recorder's safety limiter. */
@@ -67,8 +72,30 @@ class EditProcessor(
 ) {
     private val startFrame = EditMath.millisToFrames(settings.trimStartMillis, sampleRate).coerceIn(0, sourceFrames)
     private val endFrame = EditMath.millisToFrames(settings.trimEndMillis, sampleRate).coerceIn(startFrame, sourceFrames)
+    // Removed stretches as source frames, sorted and merged, inside the kept range.
+    private val cutStarts: LongArray
+    private val cutEnds: LongArray
+    init {
+        val ranges = settings.cuts
+            .map { EditMath.millisToFrames(it.startMillis, sampleRate).coerceIn(startFrame, endFrame) to
+                EditMath.millisToFrames(it.endMillis, sampleRate).coerceIn(startFrame, endFrame) }
+            .filter { it.second > it.first }
+            .sortedBy { it.first }
+        val merged = mutableListOf<Pair<Long, Long>>()
+        for (range in ranges) {
+            val last = merged.lastOrNull()
+            if (last != null && range.first <= last.second) merged[merged.size - 1] = last.first to max(last.second, range.second)
+            else merged += range
+        }
+        cutStarts = LongArray(merged.size) { merged[it].first }
+        cutEnds = LongArray(merged.size) { merged[it].second }
+    }
+    /** Source frame where the kept range ends: feed the decoder up to here. */
+    val sourceEndFrame: Long get() = endFrame
     /** Frames the output file will contain. */
-    val outputFrames = endFrame - startFrame
+    val outputFrames = endFrame - startFrame - (cutStarts.indices).sumOf { cutEnds[it] - cutStarts[it] }
+    // Each join gets a 10 ms fade out and in, so a cut never clicks.
+    private val joinFadeFrames = max(1L, EditMath.millisToFrames(10, sampleRate))
     private val fadeInFrames = min(EditMath.millisToFrames(settings.fadeInMillis, sampleRate), outputFrames)
     private val fadeOutFrames = min(EditMath.millisToFrames(settings.fadeOutMillis, sampleRate), outputFrames)
     private val gain = EditMath.dbToLinear(gainDb)
@@ -85,14 +112,25 @@ class EditProcessor(
      * finished output frames, in order.
      */
     fun process(source: DoubleArray, frameCount: Int, emit: (DoubleArray, Int) -> Unit) {
+        val base = sourcePosition
         val first = max(startFrame - sourcePosition, 0L).toInt().coerceAtMost(frameCount)
         val last = min(endFrame - sourcePosition, frameCount.toLong()).toInt()
         sourcePosition += frameCount
         if (last <= first) return
         var offset = first
         while (offset < last) {
-            val count = min(last - offset, scratch.size / channels)
+            val position = base + offset
+            // Inside a removed stretch: jump to its end.
+            val inCut = cutStarts.indices.firstOrNull { position >= cutStarts[it] && position < cutEnds[it] }
+            if (inCut != null) {
+                offset = min(last.toLong(), cutEnds[inCut] - base).toInt()
+                continue
+            }
+            val nextCut = cutStarts.firstOrNull { it > position } ?: Long.MAX_VALUE
+            val runEnd = min(last.toLong(), nextCut - base).toInt()
+            val count = min(runEnd - offset, scratch.size / channels)
             for (i in 0 until count * channels) scratch[i] = source[(offset * channels) + i]
+            if (cutStarts.isNotEmpty()) applyJoinFades(scratch, count, position)
             preProcess?.invoke(scratch, count)
             if (gain != 1.0) for (i in 0 until count * channels) scratch[i] *= gain
             pushThroughLimiter(scratch, count, emit)
@@ -123,6 +161,23 @@ class EditProcessor(
         applyFades(buffer, usable)
         emit(buffer, usable)
         emitted += usable
+    }
+
+    private fun applyJoinFades(buffer: DoubleArray, count: Int, firstPosition: Long) {
+        for (frame in 0 until count) {
+            val position = firstPosition + frame
+            var factor = 1.0
+            for (i in cutStarts.indices) {
+                val beforeCut = cutStarts[i] - position
+                if (beforeCut in 1..joinFadeFrames) factor *= beforeCut.toDouble() / joinFadeFrames
+                val afterCut = position - cutEnds[i]
+                if (afterCut in 0 until joinFadeFrames) factor *= (afterCut + 1).toDouble() / joinFadeFrames
+            }
+            if (factor != 1.0) {
+                val base = frame * channels
+                for (channel in 0 until channels) buffer[base + channel] *= factor
+            }
+        }
     }
 
     private fun applyFades(buffer: DoubleArray, count: Int) {

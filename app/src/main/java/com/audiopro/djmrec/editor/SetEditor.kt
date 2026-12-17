@@ -35,7 +35,11 @@ class EditorAnalysis internal constructor(
     /** Tone and band levels, the input for automatic mastering. */
     val spectrum: SpectralProfile,
     /** Per 100 ms hop: true where the audio sat at full scale for 3+ samples in a row (clipping). */
-    val hopClipped: BooleanArray = BooleanArray(hopPeaks.size)
+    val hopClipped: BooleanArray = BooleanArray(hopPeaks.size),
+    /** Per hop, peak of the lows (<200 Hz), mids and highs (>2.5 kHz): for coloured waveforms. */
+    val hopLow: FloatArray = FloatArray(0),
+    val hopMid: FloatArray = FloatArray(0),
+    val hopHigh: FloatArray = FloatArray(0)
 ) {
     val durationMillis: Long get() = totalFrames * 1000 / sampleRate
 
@@ -146,6 +150,18 @@ object SetEditor {
             var hopClipped = BooleanArray(4096)
             var clipRun = 0
             var clippedNow = false
+            // Three bands from two one-pole splits (cheap, enough to colour a waveform).
+            val lowCoef = 1.0 - kotlin.math.exp(-2.0 * Math.PI * 200.0 / rate)
+            val highCoef = 1.0 - kotlin.math.exp(-2.0 * Math.PI * 2500.0 / rate)
+            var low1 = 0.0
+            var low2 = 0.0
+            var smooth = 0.0
+            var bandLow = FloatArray(4096)
+            var bandMid = FloatArray(4096)
+            var bandHigh = FloatArray(4096)
+            var peakLow = 0.0
+            var peakMid = 0.0
+            var peakHigh = 0.0
             val expectedFrames = max(1L, recording.duration * rate / 1000)
             val source = DoubleArray(BLOCK_FRAMES * max(1, decoder.channels))
             val stereo = DoubleArray(BLOCK_FRAMES * 2)
@@ -161,13 +177,31 @@ object SetEditor {
                 for (frame in 0 until frames) {
                     val level = max(abs(stereo[frame * 2]), abs(stereo[frame * 2 + 1]))
                     hopPeak = max(hopPeak, level)
+                    val mono = (stereo[frame * 2] + stereo[frame * 2 + 1]) * 0.5
+                    low1 += lowCoef * (mono - low1)
+                    low2 += lowCoef * (low1 - low2)
+                    smooth += highCoef * (mono - smooth)
+                    val high = mono - smooth
+                    val mid = mono - low2 - high
+                    peakLow = max(peakLow, abs(low2))
+                    peakMid = max(peakMid, abs(mid))
+                    peakHigh = max(peakHigh, abs(high))
                     // Full scale for 3+ samples in a row is clipping, not a single loud peak.
                     if (level >= CLIP_LEVEL) { if (++clipRun >= 3) clippedNow = true } else clipRun = 0
                     if (++framesInHop == hopFrames) {
                         if (hops == hopPeaks.size) {
                             hopPeaks = hopPeaks.copyOf(hops * 2)
                             hopClipped = hopClipped.copyOf(hops * 2)
+                            bandLow = bandLow.copyOf(hops * 2)
+                            bandMid = bandMid.copyOf(hops * 2)
+                            bandHigh = bandHigh.copyOf(hops * 2)
                         }
+                        bandLow[hops] = peakLow.toFloat().coerceAtMost(1f)
+                        bandMid[hops] = peakMid.toFloat().coerceAtMost(1f)
+                        bandHigh[hops] = peakHigh.toFloat().coerceAtMost(1f)
+                        peakLow = 0.0
+                        peakMid = 0.0
+                        peakHigh = 0.0
                         hopClipped[hops] = clippedNow
                         hopPeaks[hops++] = hopPeak.toFloat().coerceAtMost(1f)
                         hopPeak = 0.0
@@ -185,7 +219,8 @@ object SetEditor {
             if (total == 0L) throw java.io.IOException("el archivo no tiene audio")
             return EditorAnalysis(
                 recording, rate, decoder.channels, decoder.bitsPerSample, total,
-                hopPeaks.copyOf(hops), meter, spectral.result(), hopClipped.copyOf(hops)
+                hopPeaks.copyOf(hops), meter, spectral.result(), hopClipped.copyOf(hops),
+                bandLow.copyOf(hops), bandMid.copyOf(hops), bandHigh.copyOf(hops)
             )
         }
     }
@@ -232,7 +267,7 @@ object SetEditor {
                 val stereo = DoubleArray(BLOCK_FRAMES * 2)
                 var position = 0L
                 var lastProgress = 0f
-                val endFrame = processor.outputFrames + EditMath.millisToFrames(settings.trimStartMillis, analysis.sampleRate)
+                val endFrame = processor.sourceEndFrame
                 while (position < endFrame) {
                     coroutineContext.ensureActive()
                     val frames = decoder.read(source, BLOCK_FRAMES)
@@ -298,7 +333,7 @@ object SetEditor {
             0.0, analysis.totalFrames) { buffer, frames -> chain.process(buffer, frames) }
         val meter = LoudnessMeter(analysis.sampleRate, 2)
         val measure: (DoubleArray, Int) -> Unit = { buffer, count -> meter.process(buffer, count) }
-        val endFrame = probe.outputFrames + EditMath.millisToFrames(settings.trimStartMillis, analysis.sampleRate)
+        val endFrame = probe.sourceEndFrame
         PcmDecoders.open(context, analysis.recording.uri, analysis.recording.extension).use { decoder ->
             val source = DoubleArray(BLOCK_FRAMES * max(1, decoder.channels))
             val stereo = DoubleArray(BLOCK_FRAMES * 2)
