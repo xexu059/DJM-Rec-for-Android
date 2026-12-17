@@ -16,10 +16,10 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.audiopro.djmrec.ui.theme.AppFont
 import com.audiopro.djmrec.audio.ChannelLevel
 import com.audiopro.djmrec.audio.StereoLevels
 import com.audiopro.djmrec.audio.TrackWaveformHistory
@@ -110,7 +110,7 @@ fun TimelineRuler(
     modifier: Modifier = Modifier
 ) {
     val measurer = rememberTextMeasurer()
-    val style = TextStyle(color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+    val style = TextStyle(color = TextSecondary, fontSize = 10.sp, fontFamily = AppFont)
     Canvas(modifier) {
         if (spanMillis <= 0.0) return@Canvas
         val baseline = size.height
