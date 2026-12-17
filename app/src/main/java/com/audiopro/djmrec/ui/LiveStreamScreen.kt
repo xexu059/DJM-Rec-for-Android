@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Videocam
@@ -145,6 +146,7 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
     var localError by remember { mutableStateOf<String?>(null) }
     var pendingCameraConfig by remember { mutableStateOf<LiveStreamConfig?>(null) }
     var pendingInstagramStory by remember { mutableStateOf(false) }
+    var showStreamWizard by rememberSaveable { mutableStateOf(false) }
     var youtubeTitle by rememberSaveable {
         mutableStateOf("Sesión DJ ${SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())}")
     }
@@ -430,257 +432,265 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
                     }
                 }
                 CameraShortcutCard(viewModel, onVideo = { openCamera(story = false) }, onStory = { openCamera(story = true) })
-                Text("Comparte tu sesión", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("Elige destino e imagen y empieza. La mesa USB se prepara sola.",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Destino", "Imagen", "Empezar").forEachIndexed { index, label ->
-                        FilterChip(selected = step == index,
-                            onClick = { step = index }, enabled = index == 0 || destinationReady && (index == 1 || pictureReady),
-                            label = { Text("${index + 1} $label") })
-                    }
+                // Streaming lives behind one button; the camera card above covers phone video.
+                OutlinedButton(onClick = { showStreamWizard = !showStreamWizard },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                    Icon(Icons.Default.LiveTv, null)
+                    Text(if (showStreamWizard) "  Ocultar directo" else "  Emitir en directo")
                 }
-                val reducedMotion = rememberReducedMotion()
-                AnimatedContent(
-                    targetState = step,
-                    transitionSpec = {
-                        DjmRecMotion.pageTransform(forward = targetState >= initialState, vertical = true, reduced = reducedMotion)
-                    },
-                    label = "wizardStep"
-                ) { currentStep ->
-                // AnimatedContent stacks its content roots at one origin; this Column restores
-                // the vertical flow between the step's fields.
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                when (currentStep) {
-                    0 -> {
-                        Text("¿Dónde vas a emitir o grabar?", style = MaterialTheme.typography.titleMedium)
-                        LivePlatform.entries.forEach { option ->
-                            LiveChoiceButton(
-                                label = option.label,
-                                selected = platform == option,
-                                enabled = !setupState.isBusy && !authorizing,
-                                onClick = {
-                                    if (platform != option) {
-                                        viewModel.abandonYouTubeSetup()
-                                        platform = option; serverUrl = option.defaultServerUrl
-                                        streamKey = ""; destinationUrl = null; localError = null
-                                        if (option == LivePlatform.LOCAL && videoMode == LiveVideoMode.ARTWORK) {
-                                            videoMode = LiveVideoMode.BACK_CAMERA
-                                        }
-                                    }
-                                }
-                            )
-                        }
-                        // Field-level validation feedback: errors point at the field that caused them.
-                        val keyError = localError?.takeIf { it.contains("key", ignoreCase = true) }
-                        val serverError = localError?.takeIf { keyError == null }
-                        when (platform) {
-                            LivePlatform.YOUTUBE -> {
-                                if (destinationReady) {
-                                    Text("Destino de YouTube listo", color = AccentGreen)
-                                    (youtubeBroadcast.watchUrl ?: destinationUrl)?.let { url ->
-                                        TextButton(onClick = { openUrl(url) }) { Text("Abrir emisión") }
-                                    }
-                                } else {
-                                    OutlinedTextField(
-                                        value = youtubeTitle,
-                                        onValueChange = { youtubeTitle = it },
-                                        enabled = !setupState.isBusy && !authorizing,
-                                        label = { Text("Título de la emisión") },
-                                        supportingText = { Text(if (youtubeTitle.isBlank()) "Obligatorio" else "Se muestra a los espectadores en YouTube.") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        YouTubePrivacy.entries.forEach { option ->
-                                            FilterChip(youtubePrivacy == option, { youtubePrivacy = option }, enabled = !setupState.isBusy && !authorizing,
-                                                label = { Text(option.label) })
-                                        }
-                                    }
-                                }
-                            }
-                            LivePlatform.MIXCLOUD -> {
-                                Text("Abre Mixcloud, inicia sesión y copia aquí tu clave de emisión. Necesitas Mixcloud Pro.")
-                                OutlinedButton(onClick = { platform.setupUrl?.let(::openUrl) }) { Text("Abrir configuración de Mixcloud") }
-                                StreamKeyField(streamKey, { streamKey = it; localError = null }, "Clave de emisión de Mixcloud", keyError != null, keyError)
-                            }
-                            LivePlatform.LOCAL -> {
-                                Text("No se emite nada. El vídeo de la cámara y el audio de la mesa se guardan en MP4 " +
-                                    "en Movies/DJMRec. Eliges vídeo completo o en partes en el paso de imagen.")
-                            }
-                            LivePlatform.CUSTOM -> {
-                                Text("Copia el servidor y la clave de emisión de tu servicio de streaming.")
-                                OutlinedTextField(serverUrl, { serverUrl = it; localError = null }, label = { Text("Servidor RTMP / RTMPS") },
-                                    singleLine = true, isError = serverError != null,
-                                    supportingText = serverError?.let { text -> { Text(text) } },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                                    modifier = Modifier.fillMaxWidth())
-                                StreamKeyField(streamKey, { streamKey = it; localError = null }, "Clave de emisión", keyError != null, keyError)
-                            }
-                        }
-                        if (setupState.isBusy || authorizing) {
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
-                            Text(if (authorizing) "Conectando con Google..." else setupState.message)
-                        } else if (setupState.status == StreamSetupStatus.ERROR) {
-                            Text(setupState.message, color = MaterialTheme.colorScheme.error)
+                if (showStreamWizard) {
+                    Text("Comparte tu sesión", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("Elige destino e imagen y empieza. La mesa USB se prepara sola.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Destino", "Imagen", "Empezar").forEachIndexed { index, label ->
+                            FilterChip(selected = step == index,
+                                onClick = { step = index }, enabled = index == 0 || destinationReady && (index == 1 || pictureReady),
+                                label = { Text("${index + 1} $label") })
                         }
                     }
-                    1 -> {
-                        Text(if (localOnly) "¿Qué cámara?" else "¿Qué verán los espectadores?", style = MaterialTheme.typography.titleMedium)
-                        LiveVideoMode.entries.filter { !localOnly || it != LiveVideoMode.ARTWORK }.forEach { option ->
-                            LiveChoiceButton(
-                                label = option.label,
-                                selected = videoMode == option,
-                                onClick = { videoMode = option; localError = null }
-                            )
-                        }
-                        if (videoMode == LiveVideoMode.ARTWORK) {
-                            CustomArtworkPicker(artworkUri, true, { artworkPicker.launch(arrayOf("image/*")) }, {
-                                artworkUri = null
-                                artworkPreferences.edit().remove("custom_artwork_uri").apply()
-                            })
-                            Text("Una imagen fija gasta menos batería que la cámara.", style = MaterialTheme.typography.bodySmall)
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Orientación: $orientationLabel")
-                        }
-                        Text("Según cómo sujetes el móvil al empezar. El vídeo mantiene esa forma; los controles giran con el móvil.",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(if (localOnly) "Calidad de vídeo" else "Calidad de emisión", style = MaterialTheme.typography.titleMedium)
-                        (if (localOnly) LiveStreamQuality.LOCAL_PRESETS else LiveStreamQuality.PRESETS).forEach { option ->
-                            LiveChoiceButton(
-                                label = option.detail,
-                                selected = streamQuality == option,
-                                onClick = { viewModel.setStreamQuality(option) }
-                            )
-                        }
-                        LiveChoiceButton(
-                            label = "Personalizada",
-                            selected = !streamQuality.preset,
-                            onClick = {
-                                if (streamQuality.preset) {
-                                    viewModel.setStreamQuality(
-                                        streamQuality.copy(id = "custom", label = "Personalizada", preset = false)
-                                    )
-                                }
-                            }
-                        )
-                        if (!streamQuality.preset) {
-                            Text("Resolución", style = MaterialTheme.typography.titleSmall)
-                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf(720 to 1280, 1080 to 1920, 1440 to 2560).forEach { (height, width) ->
-                                    FilterChip(
-                                        selected = streamQuality.height == height,
-                                        onClick = { viewModel.setStreamQuality(streamQuality.copy(width = width, height = height)) },
-                                        label = { Text("${height}p") }
-                                    )
-                                }
-                            }
-                            Text("Tasa de bits: ${streamQuality.videoBitrate / 1_000_000} Mbps",
-                                style = MaterialTheme.typography.titleSmall)
-                            Slider(
-                                value = (streamQuality.videoBitrate / 1_000_000).toFloat(),
-                                onValueChange = {
-                                    viewModel.setStreamQuality(streamQuality.copy(videoBitrate = it.toInt() * 1_000_000))
-                                },
-                                valueRange = 5f..30f,
-                                steps = 24
-                            )
-                        }
-                        if (localOnly && videoMode != LiveVideoMode.ARTWORK) {
-                            Text("Imágenes por segundo", style = MaterialTheme.typography.titleSmall)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf(30, 60).forEach { fps ->
-                                    FilterChip(
-                                        selected = phoneVideoFps == fps,
-                                        onClick = { viewModel.setPhoneVideoFps(fps) },
-                                        label = { Text("$fps fps") }
-                                    )
-                                }
-                            }
-                            Text("60 fps se ve más fluido; con poca luz, 30 fps da una imagen más luminosa. " +
-                                "Si la cámara no puede grabar 60 fps a esta resolución, graba a 30.",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (videoWillSave) {
-                            Text("Archivo de vídeo", style = MaterialTheme.typography.titleSmall)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilterChip(selected = !splitVideo, onClick = { viewModel.setSplitVideo(false) },
-                                    label = { Text("Vídeo completo") })
-                                FilterChip(selected = splitVideo, onClick = { viewModel.setSplitVideo(true) },
-                                    label = { Text("En partes de ${VideoRecordingPolicy.SPLIT_MINUTES} min") })
-                            }
-                            Text(if (splitVideo)
-                                "Un archivo nuevo cada ${VideoRecordingPolicy.SPLIT_MINUTES} minutos. Si la app se cierra de golpe, " +
-                                    "solo se pierde la parte que se estaba grabando."
-                            else
-                                "Un solo archivo de principio a fin. Si la app se cierra de golpe a mitad, ese vídeo se pierde " +
-                                    "(el audio del set tiene su propia recuperación).",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (localOnly && streamQuality == LiveStreamQuality.P2160) {
-                            Text("4K graba a 48 Mbps para la mejor imagen. Llena el almacenamiento rápido y calienta el móvil; " +
-                                "si tu móvil no puede grabar 4K aquí, graba en Full HD.",
-                                style = MaterialTheme.typography.bodySmall, color = AccentAmber)
-                        }
-                        Text("Más resolución y tasa de bits necesitan buena conexión de subida. Si la emisión va a saltos o se corta, elige 720p o baja la tasa de bits.",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("Medidores, tiempos y controles solo se ven en tu móvil. Los espectadores solo ven la cámara o la imagen.")
-                    }
-                    else -> {
-                        Text(if (localOnly) "¿Listo para grabar?" else "¿Listo para tu público?", style = MaterialTheme.typography.titleMedium)
-                        Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(16.dp)) {
-                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(platform.label, fontWeight = FontWeight.Bold)
-                                Text("${videoMode.label} / $orientationLabel")
-                                Text(streamQuality.detail)
-                                Text(device?.productName ?: "Ninguna mesa seleccionada")
-                                Text(
-                                    when {
-                                        captureReady -> health.message
-                                        device == null -> "Conecta una mesa USB antes de empezar."
-                                        else -> "La escucha de la mesa empieza sola al empezar."
-                                    },
-                                    color = if (captureReady && health.level == com.audiopro.djmrec.audio.RecordingHealthLevel.GOOD) AccentGreen
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                    val reducedMotion = rememberReducedMotion()
+                    AnimatedContent(
+                        targetState = step,
+                        transitionSpec = {
+                            DjmRecMotion.pageTransform(forward = targetState >= initialState, vertical = true, reduced = reducedMotion)
+                        },
+                        label = "wizardStep"
+                    ) { currentStep ->
+                    // AnimatedContent stacks its content roots at one origin; this Column restores
+                    // the vertical flow between the step's fields.
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    when (currentStep) {
+                        0 -> {
+                            Text("¿Dónde vas a emitir o grabar?", style = MaterialTheme.typography.titleMedium)
+                            LivePlatform.entries.forEach { option ->
+                                LiveChoiceButton(
+                                    label = option.label,
+                                    selected = platform == option,
+                                    enabled = !setupState.isBusy && !authorizing,
+                                    onClick = {
+                                        if (platform != option) {
+                                            viewModel.abandonYouTubeSetup()
+                                            platform = option; serverUrl = option.defaultServerUrl
+                                            streamKey = ""; destinationUrl = null; localError = null
+                                            if (option == LivePlatform.LOCAL && videoMode == LiveVideoMode.ARTWORK) {
+                                                videoMode = LiveVideoMode.BACK_CAMERA
+                                            }
+                                        }
+                                    }
                                 )
-                                StreamSetupMeters(viewModel)
+                            }
+                            // Field-level validation feedback: errors point at the field that caused them.
+                            val keyError = localError?.takeIf { it.contains("key", ignoreCase = true) }
+                            val serverError = localError?.takeIf { keyError == null }
+                            when (platform) {
+                                LivePlatform.YOUTUBE -> {
+                                    if (destinationReady) {
+                                        Text("Destino de YouTube listo", color = AccentGreen)
+                                        (youtubeBroadcast.watchUrl ?: destinationUrl)?.let { url ->
+                                            TextButton(onClick = { openUrl(url) }) { Text("Abrir emisión") }
+                                        }
+                                    } else {
+                                        OutlinedTextField(
+                                            value = youtubeTitle,
+                                            onValueChange = { youtubeTitle = it },
+                                            enabled = !setupState.isBusy && !authorizing,
+                                            label = { Text("Título de la emisión") },
+                                            supportingText = { Text(if (youtubeTitle.isBlank()) "Obligatorio" else "Se muestra a los espectadores en YouTube.") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            YouTubePrivacy.entries.forEach { option ->
+                                                FilterChip(youtubePrivacy == option, { youtubePrivacy = option }, enabled = !setupState.isBusy && !authorizing,
+                                                    label = { Text(option.label) })
+                                            }
+                                        }
+                                    }
+                                }
+                                LivePlatform.MIXCLOUD -> {
+                                    Text("Abre Mixcloud, inicia sesión y copia aquí tu clave de emisión. Necesitas Mixcloud Pro.")
+                                    OutlinedButton(onClick = { platform.setupUrl?.let(::openUrl) }) { Text("Abrir configuración de Mixcloud") }
+                                    StreamKeyField(streamKey, { streamKey = it; localError = null }, "Clave de emisión de Mixcloud", keyError != null, keyError)
+                                }
+                                LivePlatform.LOCAL -> {
+                                    Text("No se emite nada. El vídeo de la cámara y el audio de la mesa se guardan en MP4 " +
+                                        "en Movies/DJMRec. Eliges vídeo completo o en partes en el paso de imagen.")
+                                }
+                                LivePlatform.CUSTOM -> {
+                                    Text("Copia el servidor y la clave de emisión de tu servicio de streaming.")
+                                    OutlinedTextField(serverUrl, { serverUrl = it; localError = null }, label = { Text("Servidor RTMP / RTMPS") },
+                                        singleLine = true, isError = serverError != null,
+                                        supportingText = serverError?.let { text -> { Text(text) } },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                                        modifier = Modifier.fillMaxWidth())
+                                    StreamKeyField(streamKey, { streamKey = it; localError = null }, "Clave de emisión", keyError != null, keyError)
+                                }
+                            }
+                            if (setupState.isBusy || authorizing) {
+                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                                Text(if (authorizing) "Conectando con Google..." else setupState.message)
+                            } else if (setupState.status == StreamSetupStatus.ERROR) {
+                                Text(setupState.message, color = MaterialTheme.colorScheme.error)
                             }
                         }
-                        GoLiveSwitch(
-                            title = "Grabar también el audio del set",
-                            detail = "Guarda el audio sin pérdidas (en tu formato elegido) mientras ${if (localOnly) "grabas" else "emites"}. " +
-                                "Las emisiones van comprimidas y las plataformas pueden silenciar sesiones DJ: esta es tu copia segura.",
-                            checked = alsoRecordAudio,
-                            onChange = { alsoRecordAudio = it }
-                        )
-                        if (!localOnly && videoMode != LiveVideoMode.ARTWORK) {
-                            GoLiveSwitch(
-                                title = "Guardar vídeo en el móvil",
-                                detail = "Guarda un MP4 de la cámara con el audio de la mesa a 320 kbps en Movies/DJMRec, con calidad " +
-                                    "completa aunque la emisión tenga que bajar su calidad.",
-                                checked = saveVideo,
-                                onChange = { saveVideo = it }
+                        1 -> {
+                            Text(if (localOnly) "¿Qué cámara?" else "¿Qué verán los espectadores?", style = MaterialTheme.typography.titleMedium)
+                            LiveVideoMode.entries.filter { !localOnly || it != LiveVideoMode.ARTWORK }.forEach { option ->
+                                LiveChoiceButton(
+                                    label = option.label,
+                                    selected = videoMode == option,
+                                    onClick = { videoMode = option; localError = null }
+                                )
+                            }
+                            if (videoMode == LiveVideoMode.ARTWORK) {
+                                CustomArtworkPicker(artworkUri, true, { artworkPicker.launch(arrayOf("image/*")) }, {
+                                    artworkUri = null
+                                    artworkPreferences.edit().remove("custom_artwork_uri").apply()
+                                })
+                                Text("Una imagen fija gasta menos batería que la cámara.", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("Orientación: $orientationLabel")
+                            }
+                            Text("Según cómo sujetes el móvil al empezar. El vídeo mantiene esa forma; los controles giran con el móvil.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(if (localOnly) "Calidad de vídeo" else "Calidad de emisión", style = MaterialTheme.typography.titleMedium)
+                            (if (localOnly) LiveStreamQuality.LOCAL_PRESETS else LiveStreamQuality.PRESETS).forEach { option ->
+                                LiveChoiceButton(
+                                    label = option.detail,
+                                    selected = streamQuality == option,
+                                    onClick = { viewModel.setStreamQuality(option) }
+                                )
+                            }
+                            LiveChoiceButton(
+                                label = "Personalizada",
+                                selected = !streamQuality.preset,
+                                onClick = {
+                                    if (streamQuality.preset) {
+                                        viewModel.setStreamQuality(
+                                            streamQuality.copy(id = "custom", label = "Personalizada", preset = false)
+                                        )
+                                    }
+                                }
                             )
+                            if (!streamQuality.preset) {
+                                Text("Resolución", style = MaterialTheme.typography.titleSmall)
+                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(720 to 1280, 1080 to 1920, 1440 to 2560).forEach { (height, width) ->
+                                        FilterChip(
+                                            selected = streamQuality.height == height,
+                                            onClick = { viewModel.setStreamQuality(streamQuality.copy(width = width, height = height)) },
+                                            label = { Text("${height}p") }
+                                        )
+                                    }
+                                }
+                                Text("Tasa de bits: ${streamQuality.videoBitrate / 1_000_000} Mbps",
+                                    style = MaterialTheme.typography.titleSmall)
+                                Slider(
+                                    value = (streamQuality.videoBitrate / 1_000_000).toFloat(),
+                                    onValueChange = {
+                                        viewModel.setStreamQuality(streamQuality.copy(videoBitrate = it.toInt() * 1_000_000))
+                                    },
+                                    valueRange = 5f..30f,
+                                    steps = 24
+                                )
+                            }
+                            if (localOnly && videoMode != LiveVideoMode.ARTWORK) {
+                                Text("Imágenes por segundo", style = MaterialTheme.typography.titleSmall)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(30, 60).forEach { fps ->
+                                        FilterChip(
+                                            selected = phoneVideoFps == fps,
+                                            onClick = { viewModel.setPhoneVideoFps(fps) },
+                                            label = { Text("$fps fps") }
+                                        )
+                                    }
+                                }
+                                Text("60 fps se ve más fluido; con poca luz, 30 fps da una imagen más luminosa. " +
+                                    "Si la cámara no puede grabar 60 fps a esta resolución, graba a 30.",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (videoWillSave) {
+                                Text("Archivo de vídeo", style = MaterialTheme.typography.titleSmall)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilterChip(selected = !splitVideo, onClick = { viewModel.setSplitVideo(false) },
+                                        label = { Text("Vídeo completo") })
+                                    FilterChip(selected = splitVideo, onClick = { viewModel.setSplitVideo(true) },
+                                        label = { Text("En partes de ${VideoRecordingPolicy.SPLIT_MINUTES} min") })
+                                }
+                                Text(if (splitVideo)
+                                    "Un archivo nuevo cada ${VideoRecordingPolicy.SPLIT_MINUTES} minutos. Si la app se cierra de golpe, " +
+                                        "solo se pierde la parte que se estaba grabando."
+                                else
+                                    "Un solo archivo de principio a fin. Si la app se cierra de golpe a mitad, ese vídeo se pierde " +
+                                        "(el audio del set tiene su propia recuperación).",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (localOnly && streamQuality == LiveStreamQuality.P2160) {
+                                Text("4K graba a 48 Mbps para la mejor imagen. Llena el almacenamiento rápido y calienta el móvil; " +
+                                    "si tu móvil no puede grabar 4K aquí, graba en Full HD.",
+                                    style = MaterialTheme.typography.bodySmall, color = AccentAmber)
+                            }
+                            Text("Más resolución y tasa de bits necesitan buena conexión de subida. Si la emisión va a saltos o se corta, elige 720p o baja la tasa de bits.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Medidores, tiempos y controles solo se ven en tu móvil. Los espectadores solo ven la cámara o la imagen.")
                         }
-                        if (videoWillSave) {
-                            Text(VideoRecordingPolicy.storageSummary(viewModel.freeStorageBytes(),
-                                VideoRecordingPolicy.recordBitrate(streamQuality.height)),
+                        else -> {
+                            Text(if (localOnly) "¿Listo para grabar?" else "¿Listo para tu público?", style = MaterialTheme.typography.titleMedium)
+                            Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(16.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(platform.label, fontWeight = FontWeight.Bold)
+                                    Text("${videoMode.label} / $orientationLabel")
+                                    Text(streamQuality.detail)
+                                    Text(device?.productName ?: "Ninguna mesa seleccionada")
+                                    Text(
+                                        when {
+                                            captureReady -> health.message
+                                            device == null -> "Conecta una mesa USB antes de empezar."
+                                            else -> "La escucha de la mesa empieza sola al empezar."
+                                        },
+                                        color = if (captureReady && health.level == com.audiopro.djmrec.audio.RecordingHealthLevel.GOOD) AccentGreen
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    StreamSetupMeters(viewModel)
+                                }
+                            }
+                            GoLiveSwitch(
+                                title = "Grabar también el audio del set",
+                                detail = "Guarda el audio sin pérdidas (en tu formato elegido) mientras ${if (localOnly) "grabas" else "emites"}. " +
+                                    "Las emisiones van comprimidas y las plataformas pueden silenciar sesiones DJ: esta es tu copia segura.",
+                                checked = alsoRecordAudio,
+                                onChange = { alsoRecordAudio = it }
+                            )
+                            if (!localOnly && videoMode != LiveVideoMode.ARTWORK) {
+                                GoLiveSwitch(
+                                    title = "Guardar vídeo en el móvil",
+                                    detail = "Guarda un MP4 de la cámara con el audio de la mesa a 320 kbps en Movies/DJMRec, con calidad " +
+                                        "completa aunque la emisión tenga que bajar su calidad.",
+                                    checked = saveVideo,
+                                    onChange = { saveVideo = it }
+                                )
+                            }
+                            if (videoWillSave) {
+                                Text(VideoRecordingPolicy.storageSummary(viewModel.freeStorageBytes(),
+                                    VideoRecordingPolicy.recordBitrate(streamQuality.height)),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text("Pon música y comprueba los dos medidores antes de empezar. El micrófono del móvil nunca se usa.")
+                            Text("El directo sigue siendo experimental. Revisa la vista previa del servicio al conectar.",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Text("Pon música y comprueba los dos medidores antes de empezar. El micrófono del móvil nunca se usa.")
-                        Text("El directo sigue siendo experimental. Revisa la vista previa del servicio al conectar.",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                }
-                }
+                    }
+                    }
                 }
                 if (liveState.status == LiveStreamStatus.ERROR) Text(liveState.message, color = MaterialTheme.colorScheme.error)
                 localError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         }
-        Surface(shadowElevation = 8.dp) {
+        if (liveState.isActive || showStreamWizard) Surface(shadowElevation = 8.dp) {
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 if (!liveState.isActive && step > 0) TextButton(onClick = { step-- }) { Text("Atrás") }

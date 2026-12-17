@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -45,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import com.audiopro.djmrec.DjmRecApplication
 import com.audiopro.djmrec.audio.RecordingState
 import com.audiopro.djmrec.ui.theme.AccentGreen
+import com.audiopro.djmrec.ui.theme.AccentOrange
 import com.audiopro.djmrec.ui.theme.BackgroundDark
 import com.audiopro.djmrec.ui.theme.OutlineSubtle
 import com.audiopro.djmrec.ui.theme.SurfaceDark
@@ -57,7 +59,7 @@ import com.audiopro.djmrec.update.UpdateChecker
 
 private enum class Destination(val route: String, val label: String, val icon: ImageVector) {
     RECORDING("record", "Grabar", Icons.Filled.FiberManualRecord),
-    LIVE("live", "Vídeo y directo", Icons.Filled.LiveTv),
+    LIVE("live", "Vídeo", Icons.Filled.Videocam),
     RECORDINGS("recordings", "Grabaciones", Icons.Filled.LibraryMusic),
     SETTINGS("settings", "Ajustes", Icons.Filled.Settings),
     SUPPORT("support", "Ayuda y diagnóstico", Icons.Filled.BugReport)
@@ -147,8 +149,8 @@ fun MainScreen(viewModel: MainViewModel) {
                         label = { Text(dest.label) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = BackgroundDark,
-                            selectedTextColor = AccentGreen,
-                            indicatorColor = AccentGreen,
+                            selectedTextColor = AccentOrange,
+                            indicatorColor = AccentOrange,
                             unselectedIconColor = TextSecondary,
                             unselectedTextColor = TextSecondary
                         )

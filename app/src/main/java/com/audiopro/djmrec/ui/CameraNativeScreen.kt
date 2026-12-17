@@ -55,6 +55,7 @@ import com.audiopro.djmrec.streaming.LiveStreamStatus
 import com.audiopro.djmrec.streaming.ManualExposureRange
 import com.audiopro.djmrec.streaming.ShootingMode
 import com.audiopro.djmrec.ui.theme.AccentAmber
+import com.audiopro.djmrec.ui.theme.AccentOrange
 import com.audiopro.djmrec.ui.theme.AccentRed
 import kotlinx.coroutines.delay
 
@@ -167,7 +168,7 @@ fun CameraNativeScreen(viewModel: MainViewModel, live: LiveStreamState) {
             Canvas(Modifier.fillMaxSize()) {
                 val r = frameRect() ?: return@Canvas
                 val center = Offset(r[0] + fx * r[2], r[1] + fy * r[3])
-                drawCircle(if (locked) AccentAmber else Color.White, radius = 34.dp.toPx(), center = center,
+                drawCircle(if (locked) AccentOrange else Color.White, radius = 34.dp.toPx(), center = center,
                     style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx()))
             }
         }
@@ -193,7 +194,7 @@ fun CameraNativeScreen(viewModel: MainViewModel, live: LiveStreamState) {
                         fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
                 }
             } else if (story) {
-                Text("HISTORIA", color = AccentAmber, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("HISTORIA", color = AccentOrange, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
 
@@ -234,7 +235,7 @@ fun CameraNativeScreen(viewModel: MainViewModel, live: LiveStreamState) {
                     val selected = option == mode
                     Text(
                         option.label.uppercase(),
-                        color = if (selected) AccentAmber else Color.White.copy(alpha = 0.75f),
+                        color = if (selected) AccentOrange else Color.White.copy(alpha = 0.75f),
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                         fontSize = 13.sp, letterSpacing = 1.sp,
                         modifier = Modifier.clickable(enabled = !recording && !busy) { viewModel.setShootingMode(option) }
@@ -334,8 +335,8 @@ private fun PanelButton(icon: ImageVector, label: String, selected: Boolean, onC
         Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(icon, label, tint = if (selected) AccentAmber else Color.White)
-        Text(label, fontSize = 10.sp, color = if (selected) AccentAmber else Color.White)
+        Icon(icon, label, tint = if (selected) AccentOrange else Color.White)
+        Text(label, fontSize = 10.sp, color = if (selected) AccentOrange else Color.White)
     }
 }
 
@@ -351,7 +352,7 @@ private fun PanelChip(label: String, selected: Boolean, enabled: Boolean = true,
         fontSize = 13.sp,
         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
         modifier = Modifier.clip(RoundedCornerShape(50))
-            .background(if (selected && enabled) AccentAmber else Color.White.copy(alpha = 0.08f))
+            .background(if (selected && enabled) AccentOrange else Color.White.copy(alpha = 0.08f))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp)
     )
