@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -43,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -66,9 +68,14 @@ import com.audiopro.djmrec.editor.EditMath
 import com.audiopro.djmrec.editor.EditSettings
 import com.audiopro.djmrec.editor.EditorAnalysis
 import com.audiopro.djmrec.editor.EditorState
+import com.audiopro.djmrec.editor.MasterPreset
+import com.audiopro.djmrec.editor.MasterTweaks
+import com.audiopro.djmrec.editor.Mastering
 import com.audiopro.djmrec.editor.SetEditor
 import com.audiopro.djmrec.storage.LibraryRecording
+import com.audiopro.djmrec.ui.theme.AccentBlue
 import com.audiopro.djmrec.ui.theme.AccentGreen
+import com.audiopro.djmrec.ui.theme.AccentOrange
 import com.audiopro.djmrec.ui.theme.BackgroundDark
 import com.audiopro.djmrec.ui.theme.SurfaceDark
 import com.audiopro.djmrec.ui.theme.TextSecondary
@@ -110,7 +117,7 @@ fun SetEditorDialog(recording: LibraryRecording, onClose: () -> Unit) {
                         Icon(Icons.Default.Close, "Cerrar editor")
                     }
                     Column(Modifier.weight(1f)) {
-                        Text("Editar set", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("Editar y masterizar", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(recording.displayName, style = MaterialTheme.typography.bodySmall, color = TextSecondary,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -165,6 +172,13 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
     var fadeOut by rememberSaveable(analysis) { mutableFloatStateOf(0f) }
     var target by rememberSaveable(analysis) { mutableStateOf(LoudnessTarget.OFF) }
     var format by rememberSaveable(analysis) { mutableStateOf(RecordingFormat.MP3) }
+    var master by rememberSaveable(analysis) {
+        mutableStateOf(if (SetEditor.openInMastering) MasterPreset.AUTO else null)
+    }
+    var bass by rememberSaveable(analysis) { mutableFloatStateOf(0f) }
+    var mids by rememberSaveable(analysis) { mutableFloatStateOf(0f) }
+    var treble by rememberSaveable(analysis) { mutableFloatStateOf(0f) }
+    val tweaks = MasterTweaks(bass.toDouble(), mids.toDouble(), treble.toDouble())
     val exporting = state is EditorState.Exporting
     val keptMillis = (trimEnd - trimStart).roundToLong()
     // Loudness of the kept range comes from the analysis pass, so this is instant.
@@ -178,7 +192,9 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
         fadeInMillis = fadeIn.roundToLong(),
         fadeOutMillis = fadeOut.roundToLong(),
         targetLufs = target.lufs,
-        format = format
+        format = format,
+        mastering = master,
+        masterTweaks = tweaks
     )
     val preview = rememberPreviewPlayer(analysis.recording)
 
@@ -221,7 +237,31 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
                 SliderRow("Fundido de entrada", fadeIn.coerceAtMost(maxFadeIn), 0f..maxFadeIn, !exporting) { fadeIn = it }
                 SliderRow("Fundido de salida", fadeOut.coerceAtMost(maxFadeOut), 0f..maxFadeOut, !exporting) { fadeOut = it }
             }
-            EditorSection("Volumen") {
+            EditorSection("Masterización") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = master == null, onClick = { master = null }, enabled = !exporting,
+                        label = { Text("Sin máster") })
+                    MasterPreset.entries.forEach { option ->
+                        FilterChip(selected = master == option, onClick = { master = option }, enabled = !exporting,
+                            label = { Text(option.label) })
+                    }
+                }
+                val preset = master
+                if (preset == null) {
+                    Text("Se exporta tal cual, con el volumen que elijas abajo.",
+                        style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                } else {
+                    Text(preset.hint, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    val plan = remember(analysis, preset, tweaks) { Mastering.plan(analysis.spectrum, preset, tweaks) }
+                    MasterEqBars(plan.eqDb)
+                    Text(String.format(Locale.US, "%.0f LUFS · compresión en 3 bandas · graves en mono · límite -1 dBFS",
+                        preset.targetLufs), style = MaterialTheme.typography.labelMedium, color = AccentBlue)
+                    TweakSlider("Graves", bass, !exporting) { bass = it }
+                    TweakSlider("Medios", mids, !exporting) { mids = it }
+                    TweakSlider("Agudos", treble, !exporting) { treble = it }
+                }
+            }
+            if (master == null) EditorSection("Volumen") {
                 Text(
                     measured?.let { String.format(Locale.US, "Selección: %.1f LUFS · pico %.1f dBFS", it, peakDb(analysis.samplePeak)) }
                         ?: "La selección está en silencio",
@@ -247,7 +287,7 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
                                 label = { Text(label) })
                         }
                 }
-                Text("${SetEditor.editedName(analysis.recording.title, format)} en Music/DJMRec. El original no se toca.",
+                Text("${SetEditor.editedName(analysis.recording.title, format, mastered = master != null)} en Music/DJMRec. El original no se toca.",
                     style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             }
         }
@@ -255,7 +295,11 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (state) {
                     is EditorState.Exporting -> {
-                        Text("Exportando ${(state.progress * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            if (master != null && state.progress < 0.5f) "Analizando el máster ${(state.progress * 100).toInt()}%"
+                            else "Exportando ${(state.progress * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelLarge
+                        )
                         LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth())
                         OutlinedButton(onClick = SetEditor::cancel, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                             Text("Cancelar exportación")
@@ -267,6 +311,8 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
                             Text("Guardado ${state.displayName}", style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
+                        // Same moment of the set in both, to compare by ear.
+                        AbCompare(analysis, state.uri, trimStart.roundToLong(), keptMillis)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = {
                                 val share = Intent(Intent.ACTION_SEND).apply {
@@ -290,7 +336,7 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
                             onClick = { preview.stop(); SetEditor.export(context, analysis, settings) },
                             enabled = keptMillis >= 1000,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                        ) { Text("Exportar ${format.name}") }
+                        ) { Text(if (master != null) "Masterizar y exportar ${format.name}" else "Exportar ${format.name}") }
                     }
                 }
             }
@@ -439,4 +485,101 @@ private fun mimeFor(fileName: String): String = when (fileName.substringAfterLas
     "wav" -> "audio/wav"
     "flac" -> "audio/flac"
     else -> "audio/mpeg"
+}
+
+
+/** The automatic EQ as six bars: orange boosts, blue cuts. */
+@Composable
+private fun MasterEqBars(eqDb: DoubleArray) {
+    val labels = listOf("Sub", "Graves", "Med-gr", "Medios", "Med-ag", "Aire")
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(72.dp)) {
+            val slot = size.width / eqDb.size
+            val mid = size.height / 2
+            drawLine(TextSecondary.copy(alpha = 0.4f), Offset(0f, mid), Offset(size.width, mid))
+            eqDb.forEachIndexed { index, db ->
+                val h = (db / 3.0).toFloat().coerceIn(-1f, 1f) * mid * 0.95f
+                val left = slot * index + slot * 0.25f
+                val top = if (h >= 0) mid - h else mid
+                drawRoundRect(
+                    color = if (db >= 0) AccentOrange else AccentBlue,
+                    topLeft = Offset(left, top),
+                    size = Size(slot * 0.5f, kotlin.math.abs(h).coerceAtLeast(2f)),
+                    cornerRadius = CornerRadius(3f, 3f)
+                )
+            }
+        }
+        Row(Modifier.fillMaxWidth()) {
+            labels.forEachIndexed { index, label ->
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(label, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                    Text(String.format(Locale.US, "%+.1f", eqDb[index]), style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TweakSlider(label: String, value: Float, enabled: Boolean, onChange: (Float) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(64.dp))
+        Slider(value = value, onValueChange = { onChange((it * 2).roundToLong() / 2f) }, valueRange = -4f..4f,
+            enabled = enabled, modifier = Modifier.weight(1f))
+        Text(String.format(Locale.US, "%+.1f dB", value), style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.width(60.dp))
+    }
+}
+
+/**
+ * A/B listening after a master: one button switches between the original and the new file at
+ * the same moment of the set.
+ */
+@Composable
+private fun AbCompare(analysis: EditorAnalysis, masterUri: android.net.Uri, trimStartMillis: Long, keptMillis: Long) {
+    val context = LocalContext.current
+    val original = remember(analysis) { MediaPlayer() }
+    val mastered = remember(masterUri) { MediaPlayer() }
+    var playing by remember { mutableStateOf<Boolean?>(null) } // true = master, false = original
+    var ready by remember { mutableIntStateOf(0) }
+    DisposableEffect(original, mastered) {
+        runCatching {
+            original.setDataSource(context, analysis.recording.uri)
+            original.setOnPreparedListener { ready++ }
+            original.prepareAsync()
+            mastered.setDataSource(context, masterUri)
+            mastered.setOnPreparedListener { ready++ }
+            mastered.prepareAsync()
+        }
+        onDispose {
+            runCatching { original.release() }
+            runCatching { mastered.release() }
+        }
+    }
+    fun play(master: Boolean) {
+        if (ready < 2) return
+        // Position within the kept range, taken from whichever is playing.
+        val position = when (playing) {
+            true -> runCatching { mastered.currentPosition.toLong() }.getOrDefault(0L)
+            false -> runCatching { original.currentPosition.toLong() - trimStartMillis }.getOrDefault(0L)
+            null -> keptMillis / 3
+        }.coerceIn(0L, max(0L, keptMillis - 1000))
+        runCatching { if (original.isPlaying) original.pause() }
+        runCatching { if (mastered.isPlaying) mastered.pause() }
+        val player = if (master) mastered else original
+        val seek = if (master) position else trimStartMillis + position
+        runCatching { player.seekTo(seek, MediaPlayer.SEEK_CLOSEST); player.start() }
+        playing = master
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        FilterChip(selected = playing == false, onClick = { play(false) }, enabled = ready >= 2,
+            label = { Text("A · Original") })
+        FilterChip(selected = playing == true, onClick = { play(true) }, enabled = ready >= 2,
+            label = { Text("B · Máster") })
+        if (playing != null) TextButton(onClick = {
+            runCatching { if (original.isPlaying) original.pause() }
+            runCatching { if (mastered.isPlaying) mastered.pause() }
+            playing = null
+        }) { Text("Parar") }
+    }
 }

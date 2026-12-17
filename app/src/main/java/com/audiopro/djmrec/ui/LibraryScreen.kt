@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.audiopro.djmrec.editor.SetEditor
 import com.audiopro.djmrec.storage.*
 import com.audiopro.djmrec.ui.theme.*
 import kotlinx.coroutines.Dispatchers
@@ -112,9 +113,16 @@ fun LibraryScreen(onBack: (() -> Unit)? = null) {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Acciones para ${recording.title}") }
                             DropdownMenu(menu, { menu = false }) {
                                 DropdownMenuItem(text = { Text("Reproducir") }, onClick = { menu = false; selected = recording })
+                                DropdownMenuItem(text = { Text("Masterizar") }, enabled = !busy, onClick = {
+                                    menu = false
+                                    selected = selected?.takeUnless { it.uri == recording.uri }
+                                    SetEditor.openInMastering = true
+                                    editing = recording
+                                })
                                 DropdownMenuItem(text = { Text("Editar: recortar, fundidos, volumen") }, enabled = !busy, onClick = {
                                     menu = false
                                     selected = selected?.takeUnless { it.uri == recording.uri }
+                                    SetEditor.openInMastering = false
                                     editing = recording
                                 })
                                 DropdownMenuItem(text = { Text("Compartir") }, onClick = { menu = false; share(recording) })
