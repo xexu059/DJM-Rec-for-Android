@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -446,13 +447,13 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
                         }
                     }
                 }
-                CameraShortcutCard(viewModel, onVideo = { openCamera(story = false) }, onStory = { openCamera(story = true) })
-                // Streaming lives behind one button; the camera card above covers phone video.
-                OutlinedButton(onClick = { showStreamWizard = !showStreamWizard },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                    Icon(Icons.Default.LiveTv, null)
-                    Text(if (showStreamWizard) "  Cerrar directo" else "  Directo")
-                }
+                CameraShortcutCard(viewModel, liveOpen = showStreamWizard,
+                    onVideo = { openCamera(story = false) }, onStory = { openCamera(story = true) },
+                    onLive = {
+                        showStreamWizard = !showStreamWizard
+                        // Phone video has its own button; the wizard is for streams only.
+                        if (platform == LivePlatform.LOCAL) { platform = LivePlatform.YOUTUBE; serverUrl = LivePlatform.YOUTUBE.defaultServerUrl }
+                    })
                 if (showStreamWizard) {
                     Text("Comparte tu sesión", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text("Elige destino e imagen y empieza. La mesa USB se prepara sola.",
@@ -478,9 +479,10 @@ fun LiveStreamScreen(viewModel: MainViewModel) {
                     when (currentStep) {
                         0 -> {
                             Text("¿Dónde vas a emitir o grabar?", style = MaterialTheme.typography.titleMedium)
-                            LivePlatform.entries.forEach { option ->
+                            LivePlatform.entries.filter { it != LivePlatform.LOCAL }.forEach { option ->
                                 LiveChoiceButton(
                                     label = option.label,
+                                    platform = option,
                                     selected = platform == option,
                                     enabled = !setupState.isBusy && !authorizing,
                                     onClick = {
@@ -757,6 +759,7 @@ private fun LiveChoiceButton(
     label: String,
     selected: Boolean,
     enabled: Boolean = true,
+    platform: LivePlatform? = null,
     onClick: () -> Unit
 ) {
     OutlinedButton(
@@ -775,7 +778,12 @@ private fun LiveChoiceButton(
             else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
         )
     ) {
-        Text(label)
+        platform?.let {
+            com.audiopro.djmrec.ui.components.PlatformIcon(it,
+                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(label, modifier = Modifier.weight(1f))
     }
 }
 
@@ -1037,26 +1045,41 @@ private fun LiveStatusCard(liveState: LiveStreamState, captureReady: Boolean) {
  * audio; stopping it opens Instagram with the video.
  */
 @Composable
-private fun CameraShortcutCard(viewModel: MainViewModel, onVideo: () -> Unit, onStory: () -> Unit) {
+private fun CameraShortcutCard(
+    viewModel: MainViewModel,
+    liveOpen: Boolean,
+    onVideo: () -> Unit,
+    onStory: () -> Unit,
+    onLive: () -> Unit
+) {
     val storyError by viewModel.storyError.collectAsState()
+    val primary = MaterialTheme.colorScheme.primary
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        CameraTile("Vídeo local", "4K · se guarda en el móvil", Modifier.fillMaxWidth(), onVideo) {
+            com.audiopro.djmrec.ui.components.LocalVideoIcon(primary, 28.dp)
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            CameraTile("Vídeo", "4K · audio de la mesa", Icons.Default.Videocam, Modifier.weight(1f), onVideo)
-            CameraTile("Historia", "Directo a Instagram", Icons.Default.Share, Modifier.weight(1f), onStory)
+            CameraTile("Instagram", "Historia vertical", Modifier.weight(1f), onStory) {
+                com.audiopro.djmrec.ui.components.StoryIcon(primary, 28.dp)
+            }
+            CameraTile(if (liveOpen) "Directo ▴" else "Directo", "YouTube · Mixcloud · RTMP", Modifier.weight(1f), onLive) {
+                com.audiopro.djmrec.ui.components.LiveIcon(primary, 28.dp)
+            }
         }
         storyError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AccentAmber) }
     }
 }
 
 @Composable
-private fun CameraTile(title: String, detail: String, icon: androidx.compose.ui.graphics.vector.ImageVector,
-                       modifier: Modifier, onClick: () -> Unit) {
-    Surface(modifier = modifier.heightIn(min = 132.dp), shape = RoundedCornerShape(10.dp),
+private fun CameraTile(title: String, detail: String, modifier: Modifier, onClick: () -> Unit,
+                       icon: @Composable () -> Unit) {
+    Surface(modifier = modifier, shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-        Column(Modifier.fillMaxWidth().heightIn(min = 132.dp).clickable(onClick = onClick).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(36.dp))
+        Column(Modifier.fillMaxWidth().heightIn(min = 120.dp).clickable(onClick = onClick).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            icon()
+            Spacer(Modifier.height(24.dp))
             Text(title.uppercase(), style = MaterialTheme.typography.titleMedium)
             Text(detail, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

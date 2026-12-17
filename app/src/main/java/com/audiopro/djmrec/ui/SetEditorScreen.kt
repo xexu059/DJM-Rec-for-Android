@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +47,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,6 +58,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -69,13 +73,18 @@ import com.audiopro.djmrec.editor.EditSettings
 import com.audiopro.djmrec.editor.EditorAnalysis
 import com.audiopro.djmrec.editor.EditorState
 import com.audiopro.djmrec.editor.MasterPreset
+import com.audiopro.djmrec.editor.MasterPreview
+import com.audiopro.djmrec.editor.MasterScore
 import com.audiopro.djmrec.editor.MasterTweaks
 import com.audiopro.djmrec.editor.Mastering
 import com.audiopro.djmrec.editor.SetEditor
+import com.audiopro.djmrec.editor.SetIssue
 import com.audiopro.djmrec.storage.LibraryRecording
+import com.audiopro.djmrec.ui.theme.AccentAmber
 import com.audiopro.djmrec.ui.theme.AccentBlue
 import com.audiopro.djmrec.ui.theme.AccentGreen
 import com.audiopro.djmrec.ui.theme.AccentOrange
+import com.audiopro.djmrec.ui.theme.AccentRed
 import com.audiopro.djmrec.ui.theme.BackgroundDark
 import com.audiopro.djmrec.ui.theme.SurfaceDark
 import com.audiopro.djmrec.ui.theme.TextSecondary
@@ -199,6 +208,21 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
         masterTweaks = tweaks
     )
     val preview = rememberPreviewPlayer(analysis.recording)
+    // Real-time master listening: original and master on the same audio, switched instantly.
+    val masterPreview = remember(analysis) { MasterPreview(context.applicationContext, analysis) }
+    DisposableEffect(masterPreview) { onDispose { masterPreview.stop() } }
+    val previewPlaying by masterPreview.playing.collectAsState()
+    val previewPosition by masterPreview.positionMillis.collectAsState()
+    var listenMastered by remember { mutableStateOf(true) }
+    var listenFrom by remember(analysis) { mutableLongStateOf(0L) }
+    val currentPlan = remember(analysis, master, tweaks) { master?.let { Mastering.plan(analysis.spectrum, it, tweaks) } }
+    LaunchedEffect(currentPlan, measured) {
+        masterPreview.configure(currentPlan, EditMath.normalizationGainDb(measured, currentPlan?.preset?.targetLufs))
+    }
+    LaunchedEffect(exporting, page) { if (exporting || page != 0) masterPreview.stop() }
+    val score = remember(currentPlan, measured) {
+        currentPlan?.let { Mastering.score(analysis.spectrum, it, measured, peakDb(analysis.samplePeak)) }
+    }
 
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
@@ -217,8 +241,8 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
                 }
             }
             if (page == 1) EditorSection("Recortar") {
-                OverviewWaveform(analysis, trimStart / duration, trimEnd / duration,
-                    fadeIn / duration, fadeOut / duration)
+                ZoomWaveform(analysis, trimStart / duration, trimEnd / duration,
+                    fadeIn / duration, fadeOut / duration, preview)
                 RangeSlider(
                     value = trimStart..trimEnd,
                     onValueChange = { range ->
@@ -265,7 +289,7 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
                         style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                 } else {
                     Text(preset.hint, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                    val plan = remember(analysis, preset, tweaks) { Mastering.plan(analysis.spectrum, preset, tweaks) }
+                    val plan = currentPlan ?: Mastering.plan(analysis.spectrum, preset, tweaks)
                     MasterEqBars(plan.eqDb)
                     Text(String.format(Locale.US, "%.0f LUFS · compresión en 3 bandas · graves en mono · límite -1 dBFS",
                         preset.targetLufs), style = MaterialTheme.typography.labelMedium, color = AccentBlue)
@@ -273,6 +297,49 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
                     TweakSlider("Medios", mids, !exporting) { mids = it }
                     TweakSlider("Agudos", treble, !exporting) { treble = it }
                 }
+                score?.let { MasterScoreCard(it) }
+                // One listening control: the same moment as original or as master.
+                Text("ESCUCHAR", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                val startMs = trimStart.roundToLong()
+                val endMs = trimEnd.roundToLong()
+                val shown = (if (previewPlaying) previewPosition else listenFrom).coerceIn(startMs, max(startMs, endMs - 1000))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledIconButton(onClick = {
+                        if (previewPlaying) { listenFrom = previewPosition; masterPreview.stop() }
+                        else { preview.stop(); masterPreview.mastered = listenMastered; masterPreview.play(shown, endMs) }
+                    }, enabled = !exporting, modifier = Modifier.size(48.dp)) {
+                        Icon(if (previewPlaying) Icons.Default.Stop else Icons.Default.PlayArrow,
+                            if (previewPlaying) "Parar" else "Escuchar")
+                    }
+                    listOf(false to "ORIGINAL", true to "MASTERIZADO").forEach { (value, label) ->
+                        val on = listenMastered == value
+                        OutlinedButton(
+                            onClick = { listenMastered = value; masterPreview.mastered = value },
+                            enabled = master != null || !value,
+                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, if (on) AccentOrange else TextSecondary.copy(alpha = 0.3f))
+                        ) {
+                            Text(label, style = MaterialTheme.typography.labelMedium, color = if (on) AccentOrange else TextSecondary)
+                        }
+                    }
+                }
+                var seek by remember { mutableFloatStateOf(-1f) }
+                Slider(
+                    value = if (seek >= 0f) seek else shown.toFloat(),
+                    onValueChange = { seek = it },
+                    onValueChangeFinished = {
+                        val target = seek.roundToLong()
+                        seek = -1f
+                        listenFrom = target
+                        if (previewPlaying) masterPreview.play(target, endMs)
+                    },
+                    valueRange = startMs.toFloat()..max(startMs + 1000, endMs).toFloat(),
+                    enabled = !exporting
+                )
+                Text(formatClock(shown) + "  /  " + formatClock(endMs) +
+                    if (master != null) "  ·  nivel del máster aproximado; al exportar se ajusta exacto" else "",
+                    style = MaterialTheme.typography.labelSmall, color = TextSecondary)
             }
             if (page == 1 && master == null) EditorSection("Volumen") {
                 Text(
@@ -324,8 +391,6 @@ private fun EditorPane(analysis: EditorAnalysis, state: EditorState, onClose: ()
                             Text("Guardado ${state.displayName}", style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
-                        // Same moment of the set in both, to compare by ear.
-                        AbCompare(analysis, state.uri, trimStart.roundToLong(), keptMillis)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = {
                                 val share = Intent(Intent.ACTION_SEND).apply {
@@ -430,7 +495,7 @@ private fun OverviewWaveform(analysis: EditorAnalysis, start: Float, end: Float,
     }
 }
 
-private enum class PreviewFrom { START, END }
+private enum class PreviewFrom { START, END, ISSUE }
 
 /** Plays a few seconds of the original around the trim points. Main thread only. */
 private class PreviewPlayer(val player: MediaPlayer) {
@@ -544,55 +609,158 @@ private fun TweakSlider(label: String, value: Float, enabled: Boolean, onChange:
     }
 }
 
-/**
- * A/B listening after a master: one button switches between the original and the new file at
- * the same moment of the set.
- */
+
+
+private fun formatClock(millis: Long): String {
+    val total = millis.coerceAtLeast(0) / 1000
+    return if (total >= 3600) String.format(Locale.US, "%d:%02d:%02d", total / 3600, total / 60 % 60, total % 60)
+    else String.format(Locale.US, "%d:%02d", total / 60, total % 60)
+}
+
+/** Measured before/after: tonal balance, loudness and peaks. */
 @Composable
-private fun AbCompare(analysis: EditorAnalysis, masterUri: android.net.Uri, trimStartMillis: Long, keptMillis: Long) {
-    val context = LocalContext.current
-    val original = remember(analysis) { MediaPlayer() }
-    val mastered = remember(masterUri) { MediaPlayer() }
-    var playing by remember { mutableStateOf<Boolean?>(null) } // true = master, false = original
-    var ready by remember { mutableIntStateOf(0) }
-    DisposableEffect(original, mastered) {
-        runCatching {
-            original.setDataSource(context, analysis.recording.uri)
-            original.setOnPreparedListener { ready++ }
-            original.prepareAsync()
-            mastered.setDataSource(context, masterUri)
-            mastered.setOnPreparedListener { ready++ }
-            mastered.prepareAsync()
+private fun MasterScoreCard(score: MasterScore) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("MEJORA", style = MaterialTheme.typography.labelSmall, color = TextSecondary,
+                modifier = Modifier.padding(bottom = 6.dp))
+            Text(String.format(Locale.US, "%+d %%", score.improvement), style = MaterialTheme.typography.headlineLarge,
+                color = if (score.improvement > 0) AccentOrange else TextSecondary)
+            Text("${score.before} → ${score.after} / 100", style = MaterialTheme.typography.labelMedium,
+                color = TextSecondary, modifier = Modifier.padding(bottom = 6.dp))
         }
-        onDispose {
-            runCatching { original.release() }
-            runCatching { mastered.release() }
+        Text(
+            "Equilibrio ${score.tonalBefore} → ${score.tonalAfter}  ·  " +
+                (score.lufsBefore?.let { String.format(Locale.US, "%.1f", it) } ?: "—") +
+                String.format(Locale.US, " → %.0f LUFS  ·  pico %.1f → -1.0 dBFS", score.lufsAfter, score.peakBeforeDb),
+            style = MaterialTheme.typography.labelSmall, color = TextSecondary
+        )
+        Text("Medida técnica de lo cerca que queda del estilo elegido, no una opinión sobre cómo suena.",
+            style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+    }
+}
+
+
+/**
+ * The set's waveform with pinch zoom (down to a few seconds across the screen) and drag to move.
+ * Clipping shows in red and dropouts as amber bands; each one is listed below to jump to it and
+ * hear it.
+ */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+private fun ZoomWaveform(
+    analysis: EditorAnalysis,
+    start: Float,
+    end: Float,
+    fadeIn: Float,
+    fadeOut: Float,
+    preview: PreviewPlayer
+) {
+    val peaks = analysis.hopPeaks
+    val clipped = analysis.hopClipped
+    val hops = peaks.size.coerceAtLeast(1)
+    // Shortest window: 5 s (50 hops) across the width.
+    val minSpan = (50f / hops).coerceAtMost(1f)
+    var viewStart by remember(analysis) { mutableFloatStateOf(0f) }
+    var viewSpan by remember(analysis) { mutableFloatStateOf(1f) }
+    val dim = TextSecondary.copy(alpha = 0.35f)
+    val issues = analysis.issues
+    val durationMs = analysis.durationMillis.coerceAtLeast(1)
+    fun focusOn(millis: Long) {
+        viewSpan = max(minSpan, (20_000f / durationMs).coerceAtMost(1f))
+        viewStart = (millis.toFloat() / durationMs - viewSpan / 2f).coerceIn(0f, 1f - viewSpan)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Canvas(
+            Modifier.fillMaxWidth().height(120.dp)
+                .background(BackgroundDark, RoundedCornerShape(8.dp))
+                .pointerInput(analysis) {
+                    detectTransformGestures { centroid, pan, zoom, _ ->
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        val anchor = viewStart + centroid.x / w * viewSpan
+                        val span = (viewSpan / zoom).coerceIn(minSpan, 1f)
+                        var newStart = anchor - centroid.x / w * span - pan.x / w * span
+                        newStart = newStart.coerceIn(0f, 1f - span)
+                        viewSpan = span
+                        viewStart = newStart
+                    }
+                }
+                .semantics { contentDescription = "Forma de onda del set; pellizca para ampliar" }
+        ) {
+            val bars = (size.width / 3f).toInt().coerceAtLeast(1)
+            val firstHop = (viewStart * hops).toInt()
+            val lastHop = ((viewStart + viewSpan) * hops).toInt().coerceAtMost(hops)
+            val visible = (lastHop - firstHop).coerceAtLeast(1)
+            val slot = size.width / min(bars, visible)
+            val count = min(bars, visible)
+            // Dropouts first, as bands behind the bars.
+            issues.filter { it.kind == SetIssue.Kind.DROPOUT }.forEach { issue ->
+                val a = (issue.startMillis.toFloat() / durationMs - viewStart) / viewSpan
+                val b = (issue.endMillis.toFloat() / durationMs - viewStart) / viewSpan
+                if (b > 0f && a < 1f) drawRect(
+                    AccentAmber.copy(alpha = 0.22f),
+                    topLeft = Offset(a.coerceAtLeast(0f) * size.width, 0f),
+                    size = Size((b.coerceAtMost(1f) - a.coerceAtLeast(0f)) * size.width, size.height)
+                )
+            }
+            for (bar in 0 until count) {
+                val from = firstHop + (bar.toLong() * visible / count).toInt()
+                val to = max(from + 1, firstHop + ((bar + 1).toLong() * visible / count).toInt()).coerceAtMost(hops)
+                var peak = 0f
+                var clip = false
+                for (i in from until to) {
+                    if (i < peaks.size) peak = max(peak, peaks[i])
+                    if (i < clipped.size && clipped[i]) clip = true
+                }
+                val position = (from + to) / 2f / hops
+                val inside = position in start..end
+                var factor = 1f
+                if (inside && fadeIn > 0f && position < start + fadeIn) factor = (position - start) / fadeIn
+                if (inside && fadeOut > 0f && position > end - fadeOut) factor = min(factor, (end - position) / fadeOut)
+                val h = max(2f, peak * factor.coerceIn(0f, 1f) * size.height * 0.9f)
+                drawRect(
+                    color = when {
+                        clip -> AccentRed
+                        inside -> AccentGreen
+                        else -> dim
+                    },
+                    topLeft = Offset(bar * slot, (size.height - h) / 2f),
+                    size = Size(max(1f, slot * 0.7f), h)
+                )
+            }
+            // Trim points.
+            listOf(start, end).forEach { edge ->
+                val x = (edge - viewStart) / viewSpan * size.width
+                if (x in 0f..size.width) drawLine(AccentOrange, Offset(x, 0f), Offset(x, size.height), strokeWidth = 2f)
+            }
         }
-    }
-    fun play(master: Boolean) {
-        if (ready < 2) return
-        // Position within the kept range, taken from whichever is playing.
-        val position = when (playing) {
-            true -> runCatching { mastered.currentPosition.toLong() }.getOrDefault(0L)
-            false -> runCatching { original.currentPosition.toLong() - trimStartMillis }.getOrDefault(0L)
-            null -> keptMillis / 3
-        }.coerceIn(0L, max(0L, keptMillis - 1000))
-        runCatching { if (original.isPlaying) original.pause() }
-        runCatching { if (mastered.isPlaying) mastered.pause() }
-        val player = if (master) mastered else original
-        val seek = if (master) position else trimStartMillis + position
-        runCatching { player.seekTo(seek, MediaPlayer.SEEK_CLOSEST); player.start() }
-        playing = master
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        FilterChip(selected = playing == false, onClick = { play(false) }, enabled = ready >= 2,
-            label = { Text("A · Original") })
-        FilterChip(selected = playing == true, onClick = { play(true) }, enabled = ready >= 2,
-            label = { Text("B · Máster") })
-        if (playing != null) TextButton(onClick = {
-            runCatching { if (original.isPlaying) original.pause() }
-            runCatching { if (mastered.isPlaying) mastered.pause() }
-            playing = null
-        }) { Text("Parar") }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(formatClock((viewStart * durationMs).toLong()), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            Text(if (viewSpan < 0.999f) String.format(Locale.US, "×%.0f", 1f / viewSpan) else "pellizca para ampliar",
+                style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            Text(formatClock(((viewStart + viewSpan) * durationMs).toLong()), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+        }
+        if (issues.isEmpty()) {
+            Text("Sin saturaciones ni cortes detectados", style = MaterialTheme.typography.labelSmall, color = AccentGreen)
+        } else {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                issues.take(30).forEach { issue ->
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            focusOn(issue.startMillis)
+                            val from = max(0L, issue.startMillis - 2_000)
+                            preview.stop()
+                            preview.toggle(PreviewFrom.ISSUE, from, from + PREVIEW_MILLIS)
+                        },
+                        label = {
+                            Text("${issue.kind.label} ${formatClock(issue.startMillis)}",
+                                color = if (issue.kind == SetIssue.Kind.CLIPPING) AccentRed else AccentAmber)
+                        }
+                    )
+                }
+            }
+            if (issues.size > 30) Text("y ${issues.size - 30} más", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+        }
     }
 }

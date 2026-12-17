@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
@@ -58,6 +60,7 @@ import com.audiopro.djmrec.ui.theme.AccentAmber
 import com.audiopro.djmrec.ui.theme.AccentOrange
 import com.audiopro.djmrec.ui.theme.AccentRed
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 private val PanelColor = Color.Black.copy(alpha = 0.55f)
 private val Hairline = Color.White.copy(alpha = 0.18f)
@@ -84,8 +87,15 @@ fun CameraNativeScreen(viewModel: MainViewModel, live: LiveStreamState) {
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     val view = LocalView.current
     val context = LocalContext.current
-    val recording = live.recordingVideo
+    val streaming = !live.localOnly
+    val youtube by viewModel.youtubeBroadcastState.collectAsState()
+    // In a stream the big button ends the broadcast; for phone video it records a clip.
+    val recording = if (streaming) live.status == LiveStreamStatus.LIVE else live.recordingVideo
     val busy = live.status != LiveStreamStatus.LIVE
+    var confirmEnd by rememberSaveable { mutableStateOf(false) }
+    // Pinch zoom works on a local value so the picture follows the fingers smoothly.
+    var pinchZoom by remember { mutableFloatStateOf(live.zoom) }
+    LaunchedEffect(live.zoom) { pinchZoom = live.zoom }
 
     // Like the native camera: the screen does not rotate while the camera is open, so turning
     // the phone never rebuilds the preview. Vertical/horizontal video is the rotate button.
@@ -114,7 +124,12 @@ fun CameraNativeScreen(viewModel: MainViewModel, live: LiveStreamState) {
     LaunchedEffect(Unit) { while (true) { now = SystemClock.elapsedRealtime(); delay(500) } }
 
     fun close() {
-        if (recording) confirmClose = true else viewModel.stopLiveStream()
+        when {
+            // Leaving the camera never ends a stream; the stop button does.
+            streaming -> viewModel.cameraConsoleOpen.value = false
+            recording -> confirmClose = true
+            else -> viewModel.stopLiveStream()
+        }
     }
     BackHandler { if (panel != null) panel = null else close() }
 
@@ -142,9 +157,17 @@ fun CameraNativeScreen(viewModel: MainViewModel, live: LiveStreamState) {
             factory = { SurfaceView(it).also(viewModel::attachLivePreview) },
             modifier = Modifier.fillMaxSize()
         )
-        // Gestures on the picture.
+        // Gestures on the picture: pinch to zoom, tap to focus.
         Box(
-            Modifier.fillMaxSize().pointerInput(portrait) {
+            Modifier.fillMaxSize().pointerInput(live.zoomRange) {
+                val range = live.zoomRange ?: return@pointerInput
+                detectTransformGestures { _, _, zoomChange, _ ->
+                    if (zoomChange != 1f) {
+                        pinchZoom = (pinchZoom * zoomChange).coerceIn(range.start, range.endInclusive)
+                        viewModel.setCameraZoom(pinchZoom)
+                    }
+                }
+            }.pointerInput(portrait) {
                 detectTapGestures(
                     onTap = { offset ->
                         if (panel != null) panel = null
@@ -186,12 +209,24 @@ fun CameraNativeScreen(viewModel: MainViewModel, live: LiveStreamState) {
                 color = Color.White, fontFamily = AppFont, fontSize = 12.sp,
                 maxLines = 1, modifier = Modifier.weight(1f)
             )
-            if (recording) {
+            if (recording && !streaming) {
                 val since = live.videoStartedAtMillis
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(AccentRed))
                     Text(cameraTime(if (since > 0) now - since else 0), color = Color.White,
                         fontFamily = AppFont, fontWeight = FontWeight.Bold)
+                }
+            } else if (streaming) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (live.status == LiveStreamStatus.LIVE) AccentRed else AccentAmber))
+                    Text(
+                        listOfNotNull(
+                            if (live.status == LiveStreamStatus.LIVE) "DIRECTO" else "CONECTANDO",
+                            live.platform?.label?.uppercase(),
+                            youtube.viewerCount?.let { "${formatViewerCount(it)} viendo" }
+                        ).joinToString(" · "),
+                        color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1
+                    )
                 }
             } else {
                 // Same camera, two destinations: a phone video or an Instagram Story.
@@ -232,14 +267,19 @@ fun CameraNativeScreen(viewModel: MainViewModel, live: LiveStreamState) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     when (panel) {
-                        CameraPanel.QUALITY -> QualityPanel(live, viewModel, story, recording)
+                        CameraPanel.QUALITY -> if (streaming) StreamQualityPanel(live) else QualityPanel(live, viewModel, story, recording)
                         CameraPanel.LIGHT -> LightPanel(live, viewModel)
                         CameraPanel.COLOR -> ColorPanel(live, viewModel)
-                        CameraPanel.MORE -> MorePanel(live, viewModel, grid) { grid = it }
+                        CameraPanel.MORE -> MorePanel(live, viewModel, grid, youtube.watchUrl, youtube.studioUrl) { grid = it }
                         null -> Unit
                     }
                 }
             }
+            // Zoom: one tap per lens step, pinch for anything in between.
+            live.zoomRange?.let { range -> ZoomRow(range, pinchZoom) { level ->
+                pinchZoom = level
+                viewModel.setCameraZoom(level)
+            } }
             // Shooting modes, like the native camera's mode strip.
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -252,7 +292,7 @@ fun CameraNativeScreen(viewModel: MainViewModel, live: LiveStreamState) {
                         color = if (selected) AccentOrange else Color.White.copy(alpha = 0.75f),
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                         fontSize = 13.sp, letterSpacing = 1.sp,
-                        modifier = Modifier.clickable(enabled = !recording && !busy) { viewModel.setShootingMode(option) }
+                        modifier = Modifier.clickable(enabled = (streaming || !recording) && !busy) { viewModel.setShootingMode(option) }
                             .padding(horizontal = 6.dp, vertical = 6.dp)
                     )
                 }
@@ -276,19 +316,20 @@ fun CameraNativeScreen(viewModel: MainViewModel, live: LiveStreamState) {
                         panel = if (panel == CameraPanel.MORE) null else CameraPanel.MORE
                     }
                 }
-                RecordButton(recording = recording, enabled = !busy && (recording || !saving)) {
+                RecordButton(recording = recording, enabled = if (streaming) true else !busy && (recording || !saving)) {
                     when {
+                        streaming -> confirmEnd = true
                         recording && story -> viewModel.stopInstagramStory()
                         recording -> viewModel.stopPreviewVideo()
                         else -> viewModel.startPreviewVideo()
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(onClick = viewModel::toggleCameraOrientation, enabled = !recording && !busy) {
+                    IconButton(onClick = viewModel::toggleCameraOrientation, enabled = !streaming && !recording && !busy) {
                         Icon(Icons.Default.ScreenRotation, if (portrait) "Pasar a horizontal" else "Pasar a vertical",
                             tint = Color.White)
                     }
-                    IconButton(onClick = viewModel::switchLiveCamera, enabled = !recording && !busy) {
+                    IconButton(onClick = viewModel::switchLiveCamera, enabled = (streaming || !recording) && !busy) {
                         Icon(Icons.Default.Cameraswitch, "Cambiar cámara", tint = Color.White)
                     }
                 }
@@ -296,6 +337,15 @@ fun CameraNativeScreen(viewModel: MainViewModel, live: LiveStreamState) {
         }
     }
 
+    if (confirmEnd) AlertDialog(
+        onDismissRequest = { confirmEnd = false },
+        title = { Text("¿Terminar la emisión?") },
+        text = { Text("El directo se corta para todos los que lo están viendo.") },
+        confirmButton = {
+            TextButton(onClick = { confirmEnd = false; viewModel.stopLiveStream() }) { Text("Terminar", color = AccentRed) }
+        },
+        dismissButton = { TextButton(onClick = { confirmEnd = false }) { Text("Seguir en directo") } }
+    )
     if (confirmClose) AlertDialog(
         onDismissRequest = { confirmClose = false },
         title = { Text("¿Cerrar la cámara?") },
@@ -325,6 +375,9 @@ private fun cameraReadout(live: LiveStreamState): String {
     if (live.videoSizeLabel.isNotEmpty()) parts += live.videoSizeLabel
     parts += live.videoCodecLabel
     if (live.cameraLocks.exposure) parts += "AE-L"
+    if (live.manualFocus != null) parts += "MF"
+    if (kotlin.math.abs(live.zoom - 1f) > 0.04f) parts += "%.1f×".format(live.zoom)
+    if (live.phoneMic) parts += "MIC MÓVIL"
     return parts.joinToString(" · ")
 }
 
@@ -431,9 +484,77 @@ private fun LightPanel(live: LiveStreamState, viewModel: MainViewModel) {
     }
     PanelLabel("Enfoque")
     ChipRow {
-        PanelChip("AF", !locks.focus) { viewModel.setCameraLocks(locks.copy(focus = false)) }
-        PanelChip("MF (fijar)", locks.focus) { viewModel.setCameraLocks(locks.copy(focus = true)) }
+        PanelChip("AF", !locks.focus && live.manualFocus == null) {
+            if (live.manualFocus != null) viewModel.setManualFocus(null)
+            else viewModel.setCameraLocks(locks.copy(focus = false))
+        }
+        PanelChip("Fijar", locks.focus && live.manualFocus == null) { viewModel.setCameraLocks(locks.copy(focus = true)) }
+        PanelChip("Manual", live.manualFocus != null, enabled = live.minFocusDiopters > 0f) {
+            viewModel.setManualFocus(live.minFocusDiopters / 4f)
+        }
     }
+    live.manualFocus?.let { focus ->
+        // Diopters: 0 is infinity, the maximum is the closest the lens focuses.
+        var value by remember(focus) { mutableFloatStateOf(focus) }
+        PanelLabel(if (value < 0.05f) "Distancia  ∞" else "Distancia  %.2f m".format(1f / value))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("∞", color = Color.White, fontSize = 12.sp)
+            Slider(
+                value = value, onValueChange = { value = it; viewModel.setManualFocus(it) },
+                valueRange = 0f..live.minFocusDiopters, modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+            )
+            Text("Cerca", color = Color.White, fontSize = 12.sp)
+        }
+    }
+}
+
+/** Lens steps the open camera can reach, plus the current ratio while pinching. */
+@Composable
+private fun ZoomRow(range: ClosedFloatingPointRange<Float>, zoom: Float, onZoom: (Float) -> Unit) {
+    val steps = buildList {
+        if (range.start < 0.95f) add(range.start)
+        listOf(1f, 2f, 3f, 5f, 10f).filter { it in range }.forEach { add(it) }
+    }
+    if (steps.size < 2 && range.endInclusive <= 1.05f) return
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val nearest = steps.minByOrNull { kotlin.math.abs(it - zoom) }
+        steps.forEach { step ->
+            val selected = step == nearest && kotlin.math.abs(step - zoom) < 0.05f
+            val label = if (selected || step != nearest) zoomLabel(step) else zoomLabel(zoom)
+            Box(
+                Modifier.size(if (step == nearest) 40.dp else 34.dp).clip(CircleShape)
+                    .background(PanelColor)
+                    .border(1.dp, if (step == nearest) AccentOrange else Hairline, CircleShape)
+                    .clickable { onZoom(step) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(label, color = if (step == nearest) AccentOrange else Color.White,
+                    fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+private fun zoomLabel(value: Float): String =
+    if (value < 1f || kotlin.math.abs(value - value.roundToInt()) > 0.05f) "%.1f×".format(value)
+    else "${value.roundToInt()}×"
+
+/** A stream keeps the size and frame rate it went live with; they show here for reference. */
+@Composable
+private fun StreamQualityPanel(live: LiveStreamState) {
+    PanelLabel("Emisión (se elige antes de emitir)")
+    ChipRow {
+        PanelChip(live.videoSizeLabel.ifEmpty { "—" }, true, enabled = false) {}
+        PanelChip("${live.cameraFps} fps", true, enabled = false) {}
+        PanelChip(live.videoCodecLabel.ifEmpty { "H.264" }, true, enabled = false) {}
+        if (live.bitrateBitsPerSecond > 0) PanelChip("${live.bitrateBitsPerSecond / 1_000_000} Mbps", true, enabled = false) {}
+    }
+    PanelLabel("Audio")
+    ChipRow { PanelChip(if (live.phoneMic) "Micrófono del móvil" else "Mesa USB", true, enabled = false) {} }
 }
 
 @Composable
@@ -446,6 +567,15 @@ private fun ColorPanel(live: LiveStreamState, viewModel: MainViewModel) {
         listOf(3200, 3400, 3800, 4000, 5500).forEach { k ->
             PanelChip("${k}K", live.whiteBalanceKelvin == k) { viewModel.setWhiteBalance(k) }
         }
+    }
+    live.whiteBalanceKelvin?.let { kelvin ->
+        var value by remember(kelvin) { mutableFloatStateOf(kelvin.toFloat()) }
+        PanelLabel("Temperatura  ${(value / 100).roundToInt() * 100}K")
+        Slider(
+            value = value.coerceIn(2500f, 7500f), onValueChange = { value = it },
+            onValueChangeFinished = { viewModel.setWhiteBalance((value / 100).roundToInt() * 100) },
+            valueRange = 2500f..7500f
+        )
     }
     PanelLabel("Filtro")
     ChipRow {
@@ -460,9 +590,21 @@ private fun MorePanel(
     live: LiveStreamState,
     viewModel: MainViewModel,
     grid: Boolean,
+    watchUrl: String?,
+    studioUrl: String?,
     onGrid: (Boolean) -> Unit
 ) {
     val showMeters by viewModel.showCameraMeters.collectAsState()
+    val uri = LocalUriHandler.current
+    if (!live.localOnly) {
+        PanelLabel("Emisión")
+        ChipRow {
+            watchUrl?.let { url -> PanelChip("Ver emisión", false) { runCatching { uri.openUri(url) } } }
+            studioUrl?.let { url -> PanelChip("YouTube Studio", false) { runCatching { uri.openUri(url) } } }
+            if (live.recordingVideo) PanelChip("Dejar de guardar vídeo", false) { viewModel.stopVideoRecording() }
+        }
+        PanelLabel("Cámara")
+    }
     ChipRow {
         PanelChip("Estabilizar", live.stabilization, enabled = live.stabilizationSupported) {
             viewModel.setStabilization(!live.stabilization)
@@ -504,7 +646,7 @@ private fun QualityPanel(live: LiveStreamState, viewModel: MainViewModel, story:
     PanelLabel("Imágenes por segundo")
     ChipRow {
         when (mode) {
-            ShootingMode.NORMAL -> if (story) {
+            ShootingMode.NORMAL, ShootingMode.PRO -> if (story) {
                 PanelChip("60 fps", true, enabled = false) {}
             } else {
                 PanelChip("30 fps", phoneFps == 30, enabled = editable) { viewModel.setPhoneVideoFps(30) }

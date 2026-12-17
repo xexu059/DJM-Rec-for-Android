@@ -65,8 +65,9 @@ import kotlin.math.roundToInt
 @Composable
 fun CameraLiveScreen(viewModel: MainViewModel) {
     val live by viewModel.liveStreamState.collectAsState()
-    // Phone video and Instagram Story use the native-style camera; this console is for streams.
-    if (live.localOnly) {
+    // Every camera session (phone video, Instagram Story, live stream) uses the native-style
+    // camera with the full set of controls.
+    if (live.usesCamera) {
         CameraNativeScreen(viewModel, live)
         return
     }

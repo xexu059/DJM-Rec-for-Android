@@ -177,7 +177,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val value = if (fps >= 60) 60 else 30
         prefs.edit().putInt("phone_video_fps", value).apply()
         phoneVideoFps.value = value
-        if (shootingMode.value == ShootingMode.NORMAL) restartCamera { withCameraPrefs(it, instagramStoryMode.value) }
+        if (shootingMode.value == ShootingMode.NORMAL || shootingMode.value == ShootingMode.PRO)
+            restartCamera { withCameraPrefs(it, instagramStoryMode.value) }
     }
 
     private val _onboardingComplete = MutableStateFlow(prefs.getBoolean(KEY_ONBOARDING_COMPLETE, false))
@@ -889,7 +890,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun modeFps(story: Boolean): Int = when (shootingMode.value) {
         ShootingMode.CLUB_PRO -> proFps.value
         ShootingMode.CLUB_QUICK -> 50
-        ShootingMode.NORMAL -> if (story) 60 else phoneVideoFps.value
+        ShootingMode.NORMAL, ShootingMode.PRO -> if (story) 60 else phoneVideoFps.value
     }
 
     /** Applies the saved camera preferences to a phone-video session. */
@@ -952,7 +953,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setShootingMode(mode: ShootingMode) {
         prefs.edit().putString("camera_shooting_mode", mode.name).apply()
         shootingMode.value = mode
-        restartCamera { withCameraPrefs(it, instagramStoryMode.value) }
+        val live = _liveStreamState.value
+        // A stream cannot reopen its camera: the mode is applied on the running camera.
+        if (live.isActive && !live.localOnly) boundService?.applyShootingModeLive(mode)
+        else restartCamera { withCameraPrefs(it, instagramStoryMode.value) }
+    }
+
+    fun setManualFocus(diopters: Float?) {
+        boundService?.setManualFocus(diopters)
     }
 
     fun setProFps(fps: Int) {
@@ -1047,6 +1055,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         boundService?.setExposureCompensation(ev)
     }
 
+    fun setCameraZoom(level: Float) {
+        boundService?.setCameraZoom(level)
+    }
+
     fun focusAt(frameX: Float, frameY: Float, lockExposure: Boolean) {
         boundService?.focusAt(frameX, frameY, lockExposure)
     }
@@ -1095,7 +1107,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             videoMode = config.videoMode
         )
         viewModelScope.launch {
-            if (!captureReady(_recordingState.value)) {
+            // Without a mixer the camera opens anyway, on the phone's microphone.
+            val cameraWithoutMixer = deviceState.value == null && config.videoMode != LiveVideoMode.ARTWORK
+            if (!captureReady(_recordingState.value) && !cameraWithoutMixer) {
                 if (deviceState.value == null) {
                     _liveStreamState.value = LiveStreamState(
                         status = LiveStreamStatus.ERROR,
