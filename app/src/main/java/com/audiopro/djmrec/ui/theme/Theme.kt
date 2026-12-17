@@ -11,11 +11,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 private val DjmRecColorScheme = darkColorScheme(
-    primary = AccentSilver,
+    primary = AccentOrange,
     onPrimary = BackgroundDark,
     primaryContainer = SurfaceHighDark,
     onPrimaryContainer = TextPrimary,
-    secondary = AccentAmber,
+    secondary = AccentBlue,
     onSecondary = BackgroundDark,
     // Selected chips and segmented controls: neutral graphite, not Material's default purple.
     secondaryContainer = SurfaceHighDark,
@@ -27,7 +27,7 @@ private val DjmRecColorScheme = darkColorScheme(
     surfaceContainer = SurfaceDark,
     surfaceContainerHigh = SurfaceVariantDark,
     surfaceContainerHighest = SurfaceHighDark,
-    surfaceTint = AccentSilver,
+    surfaceTint = AccentOrange,
     background = BackgroundDark,
     onBackground = TextPrimary,
     surface = SurfaceDark,
@@ -39,12 +39,13 @@ private val DjmRecColorScheme = darkColorScheme(
     onError = BackgroundDark
 )
 
-/** Generous, consistent radii: tiles 10dp, fields/sheets 16dp, cards 20dp, big sheets 28dp. */
+/** Tight, hardware-like radii, as on the CDJ-3000 touch screen. */
 private val DjmRecShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    extraSmall = RoundedCornerShape(4.dp),
+    small = RoundedCornerShape(6.dp),
+    medium = RoundedCornerShape(8.dp),
+    large = RoundedCornerShape(10.dp),
+    extraLarge = RoundedCornerShape(14.dp)
 )
 
 /** A pro-audio, permanently-dark theme — matches the visual language of hardware DJ gear. */

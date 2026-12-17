@@ -2,9 +2,22 @@ package com.audiopro.djmrec.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.audiopro.djmrec.R
+
+/**
+ * Barlow Semi Condensed (SIL Open Font License): a narrow, technical sans in the spirit of DJ
+ * hardware lettering. Monospace stays for running values and timers.
+ */
+val Barlow = FontFamily(
+    Font(R.font.barlow_sc_regular, FontWeight.Normal),
+    Font(R.font.barlow_sc_medium, FontWeight.Medium),
+    Font(R.font.barlow_sc_semibold, FontWeight.SemiBold),
+    Font(R.font.barlow_sc_bold, FontWeight.Bold)
+)
 
 /**
  * Complete Material 3 type scale (previously only four styles were themed and the
@@ -13,57 +26,57 @@ import androidx.compose.ui.unit.sp
  */
 val DjmRecTypography = Typography(
     displaySmall = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = Barlow,
         fontWeight = FontWeight.Bold,
         fontSize = 36.sp
     ),
     headlineLarge = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = Barlow,
         fontWeight = FontWeight.Bold,
         fontSize = 32.sp
     ),
     headlineSmall = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = Barlow,
         fontWeight = FontWeight.Bold,
         fontSize = 22.sp
     ),
     titleLarge = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = Barlow,
         fontWeight = FontWeight.SemiBold,
         fontSize = 18.sp
     ),
     titleMedium = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = Barlow,
         fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp
     ),
     titleSmall = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = Barlow,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp
     ),
     bodyLarge = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = Barlow,
         fontWeight = FontWeight.Normal,
         fontSize = 16.sp
     ),
     bodyMedium = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = Barlow,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp
     ),
     bodySmall = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = Barlow,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp
     ),
     labelLarge = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = Barlow,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp
     ),
     labelMedium = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = Barlow,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp
     ),

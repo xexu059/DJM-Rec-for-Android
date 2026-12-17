@@ -7,21 +7,26 @@ import androidx.compose.ui.graphics.Color
 // UX-UI-AUDIT.md). Consume the SEMANTIC roles below or MaterialTheme.colorScheme,
 // not these raw values, so meaning never drifts between screens.
 
-// Sober hardware look: graphite panels, silver controls, LED-style status colours only.
-val BackgroundDark = Color(0xFF0B0C0E)
-val SurfaceDark = Color(0xFF16181B)
-val SurfaceVariantDark = Color(0xFF23262A)
-val SurfaceHighDark = Color(0xFF2E3237)
-val TextPrimary = Color(0xFFECEDEF)
-val TextSecondary = Color(0xFF8E939A)
+// CDJ-3000 look: black screen, graphite panels, orange selection, blue information,
+// LED-style status colours. White text, nothing decorative.
+val BackgroundDark = Color(0xFF000000)
+val SurfaceDark = Color(0xFF101113)
+val SurfaceVariantDark = Color(0xFF1B1D21)
+val SurfaceHighDark = Color(0xFF272A2F)
+val TextPrimary = Color(0xFFF2F2F2)
+val TextSecondary = Color(0xFF8A9099)
 
-/** Silver, like the controls and silk-screen of a mixer: buttons, switches, sliders. */
+/** Selection and active controls, like the orange highlights on the CDJ-3000 screen. */
+val AccentOrange = Color(0xFFFF7A1A)
+/** Information and links, like the CDJ waveform blue. */
+val AccentBlue = Color(0xFF2E9BFF)
+/** Neutral silver for secondary controls. */
 val AccentSilver = Color(0xFFD4D7DB)
 
 // Green = armed / ready / connected. Amber = warning / attention.
 // Red = on air & recording (and destructive). Keep the three roles separate.
 val AccentGreen = Color(0xFF3CC48A)
-val AccentAmber = Color(0xFFF0A030)
+val AccentAmber = Color(0xFFFFC233)
 val AccentRed = Color(0xFFE8343B)
 
 /** On-air / recording status color. */
